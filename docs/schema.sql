@@ -34,6 +34,46 @@ CREATE TABLE sensor_thresholds (
     CHECK (warning_value < critical_value)
 );
 
+-- Who gets the alert emails of each building (residents and administrator), from the AlertContactChanged events
+-- of rumi-iam-service. Only the user, the building and the email (Ley 29733): the email is used only to send
+-- alerts, it never reaches the logs, and the rows go away when IAM reports that the user left the building.
+CREATE TABLE alert_recipients (
+    user_id     uuid         NOT NULL,
+    building_id uuid         NOT NULL,
+    email       varchar(254) NOT NULL,
+    PRIMARY KEY (user_id, building_id)
+);
+
+-- The last AlertContactChanged applied per user, so that a redelivered or older event is discarded even after
+-- every row of the user was deleted. No personal data beyond the user id.
+CREATE TABLE alert_contact_versions (
+    user_id          uuid      PRIMARY KEY,
+    last_event_id    uuid      NOT NULL,
+    last_occurred_at timestamp NOT NULL
+);
+
+-- One delivery of an alert to one member of the building through one channel (EMAIL today; PUSH comes with T7).
+-- UNIQUE (alert_id, user_id, channel) is the idempotency key: an alert never reaches a user twice per channel.
+-- No address and no body: the dispatcher reads the address from alert_recipients when it sends.
+-- QA-01 (delivery time) = sent_at - alerts.created_at.
+CREATE TABLE alert_dispatches (
+    id                  uuid         PRIMARY KEY,
+    alert_id            uuid         NOT NULL REFERENCES alerts (id),
+    building_id         uuid         NOT NULL,
+    user_id             uuid         NOT NULL,
+    channel             varchar(10)  NOT NULL CHECK (channel IN ('EMAIL')),
+    status              varchar(10)  NOT NULL CHECK (status IN ('PENDING', 'SENT', 'FAILED', 'UNKNOWN', 'SKIPPED')),
+    attempts            integer      NOT NULL,
+    next_attempt_at     timestamp    NOT NULL,
+    provider_message_id varchar(200),
+    last_error          varchar(200),
+    created_at          timestamp    NOT NULL,
+    sent_at             timestamp,
+    UNIQUE (alert_id, user_id, channel)
+);
+
+CREATE INDEX alert_recipients_building_id_idx ON alert_recipients (building_id);
+CREATE INDEX alert_dispatches_pending_idx ON alert_dispatches (next_attempt_at) WHERE status = 'PENDING';
 CREATE INDEX alerts_building_id_created_at_idx ON alerts (building_id, created_at DESC);
 CREATE INDEX alerts_sensor_id_idx ON alerts (sensor_id);
 CREATE INDEX sensor_thresholds_building_id_idx ON sensor_thresholds (building_id);

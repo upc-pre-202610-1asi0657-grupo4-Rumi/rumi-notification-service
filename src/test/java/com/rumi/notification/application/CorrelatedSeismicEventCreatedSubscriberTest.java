@@ -23,6 +23,9 @@ class CorrelatedSeismicEventCreatedSubscriberTest {
     private final InMemoryAlertRepository alertRepository = new InMemoryAlertRepository();
     private final CorrelatedSeismicEventCreatedSubscriber subscriber = new CorrelatedSeismicEventCreatedSubscriber(
             new AlertApplicationService(alertRepository, new InMemorySensorThresholdRepository(),
+                    new AlertDispatchPlanner(new InMemoryAlertRecipientRepository(),
+                            new InMemoryAlertDispatchRepository(), AlertEmailPolicies.DEFAULT,
+                            Clock.fixed(AlertFixtures.NOW, ZoneOffset.UTC)),
                     Clock.fixed(AlertFixtures.NOW, ZoneOffset.UTC)));
 
     private CorrelatedSeismicEventCreated event(UUID riskIndexId, String level) {

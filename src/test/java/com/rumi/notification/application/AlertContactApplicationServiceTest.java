@@ -1,0 +1,104 @@
+package com.rumi.notification.application;
+
+import com.rumi.notification.domain.model.AlertRecipient;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class AlertContactApplicationServiceTest {
+
+    private static final UUID USER_ID = UUID.fromString("d4e5f6a7-b8c9-4d0e-9f1a-2b3c4d5e6f70");
+    private static final UUID BUILDING_A = UUID.fromString("7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d");
+    private static final UUID BUILDING_B = UUID.fromString("1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9");
+    private static final Instant T1 = Instant.parse("2026-11-28T06:00:00Z");
+    private static final Instant T2 = T1.plusSeconds(60);
+
+    private final InMemoryAlertRecipientRepository recipients = new InMemoryAlertRecipientRepository();
+    private final AlertContactApplicationService service = new AlertContactApplicationService(recipients);
+
+    @Test
+    void keepsOneRecipientPerBuildingOfTheUser() {
+        assertThat(service.apply(contact(List.of(BUILDING_A, BUILDING_B), "luis@rumi.pe", T1))).isTrue();
+
+        assertThat(recipients.findByBuildingId(BUILDING_A))
+                .containsExactly(new AlertRecipient(USER_ID, BUILDING_A, "luis@rumi.pe"));
+        assertThat(recipients.findByBuildingId(BUILDING_B))
+                .containsExactly(new AlertRecipient(USER_ID, BUILDING_B, "luis@rumi.pe"));
+    }
+
+    @Test
+    void theSameEventDeliveredAgainIsDiscarded() {
+        ApplyAlertContactCommand event = contact(List.of(BUILDING_A), "luis@rumi.pe", T1);
+        service.apply(event);
+
+        assertThat(service.apply(event)).isFalse();
+
+        assertThat(recipients.recipients).hasSize(1);
+    }
+
+    @Test
+    void anOlderEventThatArrivesLateChangesNothing() {
+        service.apply(contact(List.of(BUILDING_A, BUILDING_B), "luis.nuevo@rumi.pe", T2));
+
+        assertThat(service.apply(contact(List.of(BUILDING_A), "luis@rumi.pe", T1))).isFalse();
+
+        assertThat(recipients.recipients).extracting(AlertRecipient::email).containsOnly("luis.nuevo@rumi.pe");
+        assertThat(recipients.recipients).hasSize(2);
+    }
+
+    @Test
+    void aNewerEventReplacesTheBuildingsAndTheEmail() {
+        service.apply(contact(List.of(BUILDING_A, BUILDING_B), "luis@rumi.pe", T1));
+
+        service.apply(contact(List.of(BUILDING_B), "luis.nuevo@rumi.pe", T2));
+
+        assertThat(recipients.findByBuildingId(BUILDING_A)).isEmpty();
+        assertThat(recipients.findByBuildingId(BUILDING_B))
+                .containsExactly(new AlertRecipient(USER_ID, BUILDING_B, "luis.nuevo@rumi.pe"));
+    }
+
+    @Test
+    void withoutBuildingsEveryRowOfTheUserIsDeleted() {
+        service.apply(contact(List.of(BUILDING_A, BUILDING_B), "luis@rumi.pe", T1));
+
+        assertThat(service.apply(contact(List.of(), null, T2))).isTrue();
+
+        assertThat(recipients.recipients).isEmpty();
+        assertThat(recipients.lastChanges).containsEntry(USER_ID, T2);
+    }
+
+    @Test
+    void anEmailIsRequiredWhileTheUserHasBuildings() {
+        List<UUID> buildings = List.of(BUILDING_A);
+
+        assertThatThrownBy(() -> contact(buildings, " ", T1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("An email is required while the user belongs to a building");
+    }
+
+    @Test
+    void anInvalidEmailIsRejectedAndNothingIsStored() {
+        ApplyAlertContactCommand event = contact(List.of(BUILDING_A), "not-an-address", T1);
+
+        assertThatThrownBy(() -> service.apply(event)).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(recipients.recipients).isEmpty();
+        assertThat(recipients.lastChanges).isEmpty();
+    }
+
+    @Test
+    void theCommandAndTheRecipientNeverPrintTheAddress() {
+        assertThat(contact(List.of(BUILDING_A), "luis.quispe@rumi.pe", T1).toString()).doesNotContain("luis");
+        assertThat(new AlertRecipient(USER_ID, BUILDING_A, "luis.quispe@rumi.pe").toString())
+                .contains("l***@rumi.pe").doesNotContain("luis.quispe");
+    }
+
+    private static ApplyAlertContactCommand contact(List<UUID> buildings, String email, Instant occurredAt) {
+        return new ApplyAlertContactCommand(UUID.randomUUID(), USER_ID, buildings, email, occurredAt);
+    }
+}

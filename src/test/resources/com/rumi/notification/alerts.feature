@@ -15,6 +15,17 @@ Feature: Alerts backed by PostgreSQL
     Then the building has 1 "OPEN" alert with severity "CRITICAL"
     And the alert points the residents to the building evacuation plan without ordering an evacuation
 
+  Scenario: A critical alert is emailed once to each member of the building
+    Given the members "luis.quispe@rumi.pe" and "ana.torres@rumi.pe" get the alerts of the building
+    When Seismic Correlation reports a "CRITICAL" risk index for the building
+    And the same risk index is delivered again
+    Then each member gets one alert email
+
+  Scenario: A medium alert is not emailed
+    Given the members "luis.quispe@rumi.pe" and "ana.torres@rumi.pe" get the alerts of the building
+    When Seismic Correlation reports a "MEDIUM" risk index for the building
+    Then no alert email is planned
+
   Scenario: A risk index delivered twice raises only one alert
     When Seismic Correlation reports a "MEDIUM" risk index for the building
     And the same risk index is delivered again

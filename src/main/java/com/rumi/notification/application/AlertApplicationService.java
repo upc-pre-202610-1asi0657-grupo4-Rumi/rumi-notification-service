@@ -21,15 +21,18 @@ public class AlertApplicationService {
 
     private final AlertRepository alertRepository;
     private final SensorThresholdRepository thresholdRepository;
+    private final AlertDispatchPlanner dispatchPlanner;
     private final Clock clock;
 
     public AlertApplicationService(
             AlertRepository alertRepository,
             SensorThresholdRepository thresholdRepository,
+            AlertDispatchPlanner dispatchPlanner,
             Clock clock
     ) {
         this.alertRepository = alertRepository;
         this.thresholdRepository = thresholdRepository;
+        this.dispatchPlanner = dispatchPlanner;
         this.clock = clock;
     }
 
@@ -37,13 +40,14 @@ public class AlertApplicationService {
      * Raises the alert of a risk index calculated by Seismic Correlation (US14, US16). The RabbitMQ
      * listener of the risk event calls this method. It is idempotent: when the same risk index arrives
      * again, for example because the broker redelivers the message, the alert already raised is
-     * returned and no new alert is created.
+     * returned and no new alert is created. A new HIGH or CRITICAL alert also plans its emails, in the same
+     * transaction (AlertDispatchPlanner).
      */
     @Transactional
     public Alert createAlertFromRisk(CreateAlertFromRiskCommand command) {
         AlertSeverity severity = AlertSeverity.fromRiskLevel(command.riskLevel());
         return alertRepository.findByRiskIndexId(command.riskIndexId())
-                .orElseGet(() -> alertRepository.save(Alert.fromSeismicRisk(
+                .orElseGet(() -> raise(Alert.fromSeismicRisk(
                         UUID.randomUUID(),
                         command.buildingId(),
                         command.riskIndexId(),
@@ -78,7 +82,13 @@ public class AlertApplicationService {
                 command.recordedAt(),
                 now()
         );
-        return Optional.of(alertRepository.save(alert));
+        return Optional.of(raise(alert));
+    }
+
+    private Alert raise(Alert alert) {
+        Alert saved = alertRepository.save(alert);
+        dispatchPlanner.plan(saved);
+        return saved;
     }
 
     /**
