@@ -54,6 +54,11 @@ rumi:
       configuration-set: ${SES_CONFIGURATION_SET:}
       api-call-timeout: 10s
       api-call-attempt-timeout: 5s
+  # SMS of the CRITICAL alerts (README, "Integración con AWS End User Messaging SMS"). No credentials here: the
+  # aws adapter takes them from the default AWS chain (environment, profile or the role of the instance).
+  sms:
+    # fake (default, also when empty: nothing leaves the process).
+    provider: ${SMS_PROVIDER:fake}
   # Push notifications (README, "Integración con Firebase Cloud Messaging"). No credentials here: the service
   # account file is mounted read only and only its path inside the container is passed.
   push:
