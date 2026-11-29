@@ -49,6 +49,25 @@ rumi:
       configuration-set: ${SES_CONFIGURATION_SET:}
       api-call-timeout: 10s
       api-call-attempt-timeout: 5s
+  # Alert emails (README, "Correos de alerta"): one email per member of the building for each new alert of
+  # min-severity or more, sent by a dispatcher that reads alert_dispatches.
+  alerts:
+    # Page of the frontend that shows an alert; the email links to <app-url>/<alert id>.
+    app-url: ${ALERT_APP_URL:http://localhost:4200/alerts}
+    email:
+      min-severity: ${ALERT_EMAIL_MIN_SEVERITY:HIGH}
+      # An email still pending this long after the alert is skipped (the alert stays in the app).
+      max-delay: ${ALERT_EMAIL_MAX_DELAY:PT1H}
+    dispatch:
+      enabled: ${ALERT_DISPATCH_ENABLED:true}
+      # Pace of the dispatcher: up to batch-size emails per run, a pause of interval between runs. The emails of
+      # one run are sent one after the other, so the real rate also depends on how fast the provider answers.
+      interval: ${ALERT_DISPATCH_INTERVAL:PT1S}
+      batch-size: ${ALERT_DISPATCH_BATCH_SIZE:20}
+      # Failures that retrying can fix: 5 attempts, waiting 5 s, 10 s, 20 s... up to 5 min.
+      max-attempts: 5
+      initial-backoff: PT5S
+      max-backoff: PT5M
 
 springdoc:
   api-docs:

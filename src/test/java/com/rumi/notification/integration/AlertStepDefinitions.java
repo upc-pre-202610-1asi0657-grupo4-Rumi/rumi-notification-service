@@ -43,6 +43,14 @@ public class AlertStepDefinitions {
         this.context = context;
     }
 
+    UUID buildingId() {
+        return buildingId;
+    }
+
+    UUID alertId() {
+        return alertId;
+    }
+
     @Before
     public void resetScenarioState() {
         buildingId = null;

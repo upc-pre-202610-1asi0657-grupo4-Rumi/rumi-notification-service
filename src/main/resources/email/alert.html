@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alerta {{severity}} en tu edificio</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;color:#1f2933;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;padding:24px 0;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="560" cellpadding="0" cellspacing="0"
+               style="max-width:560px;width:100%;background:#ffffff;border-radius:8px;padding:32px;">
+          <tr>
+            <td>
+              <p style="font-size:13px;font-weight:bold;letter-spacing:0.5px;margin:0 0 8px;color:#b91c1c;">
+                ALERTA {{severity}} · TU EDIFICIO
+              </p>
+              <h1 style="font-size:20px;margin:0 0 16px;">{{title}}</h1>
+              <p style="font-size:15px;line-height:1.5;margin:0 0 16px;">{{message}}</p>
+              <p style="font-size:14px;line-height:1.5;margin:0 0 24px;color:#52606d;">
+                Detectado por Rumi: {{detectedAt}} (hora de Lima).
+              </p>
+              <p style="margin:0 0 24px;">
+                <a href="{{link}}"
+                   style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;
+                          padding:12px 20px;border-radius:6px;font-size:15px;">Ver la alerta en Rumi</a>
+              </p>
+              <p style="font-size:14px;line-height:1.5;margin:0 0 16px;padding:12px;background:#fef3c7;
+                        border-radius:6px;">
+                Rumi complementa al SASPe; no es una alerta oficial. Ante un sismo, siga el plan de su edificio
+                y las indicaciones de las autoridades.
+              </p>
+              <p style="font-size:12px;line-height:1.5;margin:0;color:#7b8794;">
+                Si el botón no funciona, copia esta dirección en tu navegador:<br>
+                <span style="word-break:break-all;">{{link}}</span>
+              </p>
+            </td>
+          </tr>
+        </table>
+        <p style="font-size:12px;line-height:1.5;color:#7b8794;margin:16px 0 0;max-width:560px;">
+          Recibes este correo porque eres miembro de este edificio en Rumi. Tu correo se usa solo para enviarte
+          alertas de seguridad.<br>Rumi · Kuntur Labs
+        </p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

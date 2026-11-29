@@ -2,20 +2,26 @@ package com.rumi.notification.application;
 
 import com.rumi.notification.AlertFixtures;
 import com.rumi.notification.domain.model.Alert;
+import com.rumi.notification.domain.model.AlertDispatch;
+import com.rumi.notification.domain.model.AlertRecipient;
 import com.rumi.notification.domain.model.AlertSeverity;
 import com.rumi.notification.domain.model.AlertStateException;
 import com.rumi.notification.domain.model.AlertStatus;
 import com.rumi.notification.domain.model.AlertType;
+import com.rumi.notification.domain.model.DispatchChannel;
+import com.rumi.notification.domain.model.DispatchStatus;
 import com.rumi.notification.domain.model.SensorThreshold;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 class AlertApplicationServiceTest {
 
@@ -24,8 +30,11 @@ class AlertApplicationServiceTest {
 
     private final InMemoryAlertRepository alertRepository = new InMemoryAlertRepository();
     private final InMemorySensorThresholdRepository thresholdRepository = new InMemorySensorThresholdRepository();
-    private final AlertApplicationService service = new AlertApplicationService(
-            alertRepository, thresholdRepository, Clock.fixed(AlertFixtures.NOW, ZoneOffset.UTC));
+    private final InMemoryAlertRecipientRepository recipients = new InMemoryAlertRecipientRepository();
+    private final InMemoryAlertDispatchRepository dispatches = new InMemoryAlertDispatchRepository();
+    private final Clock clock = Clock.fixed(AlertFixtures.NOW, ZoneOffset.UTC);
+    private final AlertApplicationService service = new AlertApplicationService(alertRepository, thresholdRepository,
+            new AlertDispatchPlanner(recipients, dispatches, AlertEmailPolicies.DEFAULT, clock), clock);
 
     private CreateAlertFromRiskCommand risk(UUID riskIndexId, String level) {
         return new CreateAlertFromRiskCommand(BUILDING_ID, riskIndexId, UUID.randomUUID(), level,
@@ -66,6 +75,70 @@ class AlertApplicationServiceTest {
 
         assertThat(second.getId()).isEqualTo(first.getId());
         assertThat(alertRepository.saved()).hasSize(1);
+    }
+
+    @Test
+    void aCriticalAlertPlansOneEmailPerMemberOfTheBuilding() {
+        UUID resident = UUID.randomUUID();
+        UUID administrator = UUID.randomUUID();
+        recipients.replaceForUser(resident, List.of(new AlertRecipient(resident, BUILDING_ID, "luis@rumi.pe")),
+                UUID.randomUUID(), AlertFixtures.NOW);
+        recipients.replaceForUser(administrator,
+                List.of(new AlertRecipient(administrator, BUILDING_ID, "ana@rumi.pe")),
+                UUID.randomUUID(), AlertFixtures.NOW);
+        UUID otherBuildingUser = UUID.randomUUID();
+        recipients.replaceForUser(otherBuildingUser,
+                List.of(new AlertRecipient(otherBuildingUser, UUID.randomUUID(), "otro@rumi.pe")),
+                UUID.randomUUID(), AlertFixtures.NOW);
+
+        Alert alert = service.createAlertFromRisk(risk(UUID.randomUUID(), "CRITICAL"));
+
+        assertThat(dispatches.findByAlertId(alert.getId()))
+                .extracting(AlertDispatch::getUserId, AlertDispatch::getChannel, AlertDispatch::getStatus)
+                .containsExactlyInAnyOrder(
+                        tuple(resident, DispatchChannel.EMAIL, DispatchStatus.PENDING),
+                        tuple(administrator, DispatchChannel.EMAIL, DispatchStatus.PENDING));
+    }
+
+    @Test
+    void highAlertsAreEmailedButMediumAndLowAreNot() {
+        UUID resident = UUID.randomUUID();
+        recipients.replaceForUser(resident, List.of(new AlertRecipient(resident, BUILDING_ID, "luis@rumi.pe")),
+                UUID.randomUUID(), AlertFixtures.NOW);
+
+        Alert high = service.createAlertFromRisk(risk(UUID.randomUUID(), "HIGH"));
+        Alert medium = service.createAlertFromRisk(risk(UUID.randomUUID(), "MEDIUM"));
+        Alert low = service.createAlertFromRisk(risk(UUID.randomUUID(), "LOW"));
+
+        assertThat(dispatches.findByAlertId(high.getId())).hasSize(1);
+        assertThat(dispatches.findByAlertId(medium.getId())).isEmpty();
+        assertThat(dispatches.findByAlertId(low.getId())).isEmpty();
+    }
+
+    @Test
+    void theSameRiskIndexReceivedTwicePlansTheEmailsOnce() {
+        UUID resident = UUID.randomUUID();
+        recipients.replaceForUser(resident, List.of(new AlertRecipient(resident, BUILDING_ID, "luis@rumi.pe")),
+                UUID.randomUUID(), AlertFixtures.NOW);
+        UUID riskIndexId = UUID.randomUUID();
+
+        service.createAlertFromRisk(risk(riskIndexId, "CRITICAL"));
+        service.createAlertFromRisk(risk(riskIndexId, "CRITICAL"));
+
+        assertThat(dispatches.dispatches).hasSize(1);
+    }
+
+    @Test
+    void aThresholdAlertIsEmailedToo() {
+        UUID resident = UUID.randomUUID();
+        recipients.replaceForUser(resident, List.of(new AlertRecipient(resident, BUILDING_ID, "luis@rumi.pe")),
+                UUID.randomUUID(), AlertFixtures.NOW);
+        service.configureThreshold(SENSOR_ID, BUILDING_ID, 0.05, 0.10);
+
+        Alert alert = service.evaluateReading(reading(0.07)).orElseThrow();
+
+        assertThat(alert.getSeverity()).isEqualTo(AlertSeverity.HIGH);
+        assertThat(dispatches.findByAlertId(alert.getId())).hasSize(1);
     }
 
     @Test
