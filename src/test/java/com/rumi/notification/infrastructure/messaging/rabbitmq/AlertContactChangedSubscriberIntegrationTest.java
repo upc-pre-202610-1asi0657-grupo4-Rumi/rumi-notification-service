@@ -67,6 +67,7 @@ class AlertContactChangedSubscriberIntegrationTest {
     void startClean() {
         jdbcTemplate.update("DELETE FROM alert_recipients");
         jdbcTemplate.update("DELETE FROM alert_contact_versions");
+        jdbcTemplate.update("DELETE FROM alert_devices");
         while (rabbitTemplate.receive(AlertContactMessagingConfiguration.ALERT_CONTACT_CHANGED_DLQ) != null) {
             // drain the dead letters of earlier tests
         }
@@ -88,6 +89,33 @@ class AlertContactChangedSubscriberIntegrationTest {
                 UUID.class, userId)).isEqualTo(eventId);
         assertThat(output.getAll()).as("the address never reaches the log").doesNotContain(EMAIL);
         assertThat(rabbitTemplate.receive(AlertContactMessagingConfiguration.ALERT_CONTACT_CHANGED_DLQ)).isNull();
+    }
+
+    @Test
+    void keepsTheDevicesAndMovesATokenOnlyToANewerOwner(CapturedOutput output) {
+        UUID previousOwner = UUID.randomUUID();
+        UUID newOwner = UUID.randomUUID();
+        String token = "fcm-token-" + UUID.randomUUID();
+        String building = "[\"" + BUILDING_A + "\"]";
+        publish(withDevices(previousOwner, building, device(token, "WEB", "2026-11-29T05:00:00Z"),
+                "2026-11-29T05:00:01Z"));
+        awaitUntil(() -> ownerOf(token) != null);
+        assertThat(ownerOf(token)).isEqualTo(previousOwner);
+
+        // The phone changed account: the new owner is published with a newer updatedAt...
+        publish(withDevices(newOwner, building, device(token, "ANDROID", "2026-11-29T06:00:00Z"),
+                "2026-11-29T06:00:01Z"));
+        awaitUntil(() -> newOwner.equals(ownerOf(token)));
+        // ...and a late event of the previous owner that still lists the token does not take it back.
+        UUID lateEvent = UUID.randomUUID();
+        publish(withDevices(lateEvent, previousOwner, building, device(token, "WEB", "2026-11-29T05:00:00Z"),
+                "2026-11-29T06:30:00Z"));
+        awaitUntil(() -> output.getOut().contains("(event " + lateEvent + ")"));
+
+        assertThat(ownerOf(token)).isEqualTo(newOwner);
+        assertThat(jdbcTemplate.queryForObject("SELECT platform FROM alert_devices WHERE token = ?", String.class,
+                token)).isEqualTo("ANDROID");
+        assertThat(output.getAll()).as("the token never reaches the log").doesNotContain(token);
     }
 
     @Test
@@ -138,6 +166,27 @@ class AlertContactChangedSubscriberIntegrationTest {
     private static String event(UUID eventId, UUID userId, String buildingIds, String email, String occurredAt) {
         return "{\"eventId\":\"" + eventId + "\",\"userId\":\"" + userId + "\",\"buildingIds\":" + buildingIds
                 + ",\"email\":" + email + ",\"occurredAt\":\"" + occurredAt + "\"}";
+    }
+
+    private static String withDevices(UUID userId, String buildingIds, String devices, String occurredAt) {
+        return withDevices(UUID.randomUUID(), userId, buildingIds, devices, occurredAt);
+    }
+
+    private static String withDevices(UUID eventId, UUID userId, String buildingIds, String devices,
+                                      String occurredAt) {
+        return "{\"eventId\":\"" + eventId + "\",\"userId\":\"" + userId + "\",\"buildingIds\":" + buildingIds
+                + ",\"email\":\"" + EMAIL + "\",\"devices\":[" + devices + "],\"occurredAt\":\"" + occurredAt
+                + "\"}";
+    }
+
+    private static String device(String token, String platform, String updatedAt) {
+        return "{\"token\":\"" + token + "\",\"platform\":\"" + platform + "\",\"updatedAt\":\"" + updatedAt
+                + "\"}";
+    }
+
+    private UUID ownerOf(String token) {
+        return jdbcTemplate.query("SELECT user_id FROM alert_devices WHERE token = ?",
+                rows -> rows.next() ? rows.getObject(1, UUID.class) : null, token);
     }
 
     private int recipientsOf(UUID userId) {

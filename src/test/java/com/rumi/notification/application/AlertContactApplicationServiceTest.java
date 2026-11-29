@@ -1,6 +1,8 @@
 package com.rumi.notification.application;
 
+import com.rumi.notification.domain.model.AlertDevice;
 import com.rumi.notification.domain.model.AlertRecipient;
+import com.rumi.notification.domain.model.DevicePlatform;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -19,7 +21,8 @@ class AlertContactApplicationServiceTest {
     private static final Instant T2 = T1.plusSeconds(60);
 
     private final InMemoryAlertRecipientRepository recipients = new InMemoryAlertRecipientRepository();
-    private final AlertContactApplicationService service = new AlertContactApplicationService(recipients);
+    private final InMemoryAlertDeviceRepository devices = new InMemoryAlertDeviceRepository();
+    private final AlertContactApplicationService service = new AlertContactApplicationService(recipients, devices);
 
     @Test
     void keepsOneRecipientPerBuildingOfTheUser() {
@@ -92,6 +95,48 @@ class AlertContactApplicationServiceTest {
     }
 
     @Test
+    void keepsTheDevicesOfTheUserAndDeletesTheOnesNoLongerListed() {
+        service.apply(withDevices(USER_ID, List.of(device("token-phone", T1), device("token-browser", T1)), T1));
+
+        service.apply(withDevices(USER_ID, List.of(device("token-browser", T2)), T2));
+
+        assertThat(devices.findByUserId(USER_ID)).extracting(AlertDevice::token).containsExactly("token-browser");
+    }
+
+    @Test
+    void anEventWithoutDevicesFromAnOlderPublisherLeavesTheDevicesAsTheyAre() {
+        service.apply(withDevices(USER_ID, List.of(device("token-phone", T1)), T1));
+
+        service.apply(contact(List.of(BUILDING_A), "luis@rumi.pe", T2));
+
+        assertThat(devices.findByUserId(USER_ID)).hasSize(1);
+    }
+
+    @Test
+    void withoutBuildingsTheDevicesAreDeletedToo() {
+        service.apply(withDevices(USER_ID, List.of(device("token-phone", T1)), T1));
+
+        service.apply(new ApplyAlertContactCommand(UUID.randomUUID(), USER_ID, List.of(), null, null, T2));
+
+        assertThat(devices.devices).isEmpty();
+    }
+
+    @Test
+    void aTokenMovesToItsNewOwnerAndALateEventOfThePreviousOwnerCannotTakeItBack() {
+        UUID previousOwner = UUID.randomUUID();
+        service.apply(withDevices(previousOwner, List.of(device("shared-token", T1)), T1));
+        // The phone changed account at T2: IAM publishes the new owner with the token...
+        service.apply(withDevices(USER_ID, List.of(device("shared-token", T2)), T2));
+        // ...and an older event of the previous owner, still listing the token, arrives late.
+        service.apply(withDevices(previousOwner, List.of(device("shared-token", T1)), T2.plusSeconds(1)));
+
+        assertThat(devices.devices).singleElement().satisfies(device -> {
+            assertThat(device.userId()).isEqualTo(USER_ID);
+            assertThat(device.updatedAt()).isEqualTo(T2);
+        });
+    }
+
+    @Test
     void theCommandAndTheRecipientNeverPrintTheAddress() {
         assertThat(contact(List.of(BUILDING_A), "luis.quispe@rumi.pe", T1).toString()).doesNotContain("luis");
         assertThat(new AlertRecipient(USER_ID, BUILDING_A, "luis.quispe@rumi.pe").toString())
@@ -99,6 +144,16 @@ class AlertContactApplicationServiceTest {
     }
 
     private static ApplyAlertContactCommand contact(List<UUID> buildings, String email, Instant occurredAt) {
-        return new ApplyAlertContactCommand(UUID.randomUUID(), USER_ID, buildings, email, occurredAt);
+        return new ApplyAlertContactCommand(UUID.randomUUID(), USER_ID, buildings, email, null, occurredAt);
+    }
+
+    private static ApplyAlertContactCommand withDevices(UUID userId, List<ApplyAlertContactCommand.Device> devices,
+                                                        Instant occurredAt) {
+        return new ApplyAlertContactCommand(UUID.randomUUID(), userId, List.of(BUILDING_A), "luis@rumi.pe", devices,
+                occurredAt);
+    }
+
+    private static ApplyAlertContactCommand.Device device(String token, Instant updatedAt) {
+        return new ApplyAlertContactCommand.Device(token, DevicePlatform.WEB, updatedAt);
     }
 }

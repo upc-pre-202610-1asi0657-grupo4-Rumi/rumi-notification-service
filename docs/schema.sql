@@ -72,7 +72,19 @@ CREATE TABLE alert_dispatches (
     UNIQUE (alert_id, user_id, channel)
 );
 
+-- Devices that get the push alerts of their user (T7), from the same AlertContactChanged events. The Firebase token
+-- is used only to push alerts and never reaches the logs. updated_at is when IAM last registered the device: it
+-- decides who owns a token that moved between users. A device rejected by FCM (unregistered) is deleted.
+CREATE TABLE alert_devices (
+    id         uuid          PRIMARY KEY,
+    user_id    uuid          NOT NULL,
+    token      varchar(1024) NOT NULL UNIQUE,
+    platform   varchar(10)   NOT NULL CHECK (platform IN ('ANDROID', 'IOS', 'WEB')),
+    updated_at timestamp     NOT NULL
+);
+
 CREATE INDEX alert_recipients_building_id_idx ON alert_recipients (building_id);
+CREATE INDEX alert_devices_user_id_idx ON alert_devices (user_id);
 CREATE INDEX alert_dispatches_pending_idx ON alert_dispatches (next_attempt_at) WHERE status = 'PENDING';
 CREATE INDEX alerts_building_id_created_at_idx ON alerts (building_id, created_at DESC);
 CREATE INDEX alerts_sensor_id_idx ON alerts (sensor_id);

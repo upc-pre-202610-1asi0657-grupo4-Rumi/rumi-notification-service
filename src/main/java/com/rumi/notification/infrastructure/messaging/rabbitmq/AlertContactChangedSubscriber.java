@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rumi.notification.application.AlertContactApplicationService;
 import com.rumi.notification.application.ApplyAlertContactCommand;
+import com.rumi.notification.domain.model.DevicePlatform;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -13,12 +14,14 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Keeps the alert recipients from the AlertContactChanged events of IAM. The body is read here, not by a message
  * converter, so the contract is only the JSON (no Java type headers). A malformed message goes to the dead letter
- * queue, where it lives at most 7 days because it may carry an email; the same event delivered twice, or an older
- * one, is discarded. The logs show the user and the event, never the address.
+ * queue, where it lives at most 7 days because it may carry an email and device tokens; the same event delivered
+ * twice, or an older one, is discarded. The logs show the user and the event, never the address nor a token.
  */
 @Component
 public class AlertContactChangedSubscriber {
@@ -38,8 +41,8 @@ public class AlertContactChangedSubscriber {
     public void onAlertContactChanged(Message message) {
         AlertContactChangedMessage event = read(message);
         try {
-            boolean applied = contactService.apply(new ApplyAlertContactCommand(
-                    event.eventId(), event.userId(), event.buildingIds(), event.email(), event.occurredAt()));
+            boolean applied = contactService.apply(new ApplyAlertContactCommand(event.eventId(), event.userId(),
+                    event.buildingIds(), event.email(), devices(event), event.occurredAt()));
             if (applied) {
                 LOGGER.info("Alert contact of user {} now covers {} building(s) (event {})",
                         event.userId(), event.buildingIds().size(), event.eventId());
@@ -55,6 +58,17 @@ public class AlertContactChangedSubscriber {
             throw new IllegalStateException("AlertContactChanged " + event.eventId()
                     + " conflicted with a concurrent event of user " + event.userId() + "; retrying");
         }
+    }
+
+    private static List<ApplyAlertContactCommand.Device> devices(AlertContactChangedMessage event) {
+        if (event.devices() == null) {
+            return null;
+        }
+        return event.devices().stream()
+                .map(device -> new ApplyAlertContactCommand.Device(device.token(),
+                        DevicePlatform.valueOf(device.platform().trim().toUpperCase(Locale.ROOT)),
+                        device.updatedAt()))
+                .toList();
     }
 
     private AlertContactChangedMessage read(Message message) {
