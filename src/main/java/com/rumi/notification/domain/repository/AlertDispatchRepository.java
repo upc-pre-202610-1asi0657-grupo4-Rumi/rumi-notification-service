@@ -22,6 +22,13 @@ public interface AlertDispatchRepository {
      */
     List<AlertDispatch> lockNextDue(DispatchChannel channel, Instant now, int limit);
 
+    /**
+     * Takes the lock of the SMS budget until the transaction of the caller ends, then counts the SMS sent (SENT, or
+     * UNKNOWN: they may have been sent) since {@code since}. Dispatchers of several instances take the lock one after
+     * the other, so the hourly cap holds across instances.
+     */
+    int lockSmsBudgetAndCountSentSince(Instant since);
+
     /** Saves the new state of a dispatch returned by {@link #lockNextDue}. */
     void update(AlertDispatch dispatch);
 

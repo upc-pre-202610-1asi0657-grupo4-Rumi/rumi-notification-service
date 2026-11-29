@@ -6,11 +6,11 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * One alert to deliver to one member of the building through one channel: EMAIL (one per member) or PUSH (one per
- * device of the member, {@code deviceId}). It is created PENDING in the transaction that raises the alert and ends
+ * One alert to deliver to one member of the building through one channel: EMAIL (one per member), PUSH (one per
+ * device of the member, {@code deviceId}) or SMS (one per member with an alert phone). It is created PENDING in the transaction that raises the alert and ends
  * SENT, FAILED, UNKNOWN or SKIPPED. One dispatch per alert, user, channel and device: that is the idempotency key, so
- * an alert never reaches a user twice through the same channel and device. It never holds the address nor the token:
- * the dispatcher reads them from the recipients and the devices when it sends.
+ * an alert never reaches a user twice through the same channel and device. It never holds the address, the phone
+ * nor the token: the dispatcher reads them from the recipients and the devices when it sends.
  * <p>
  * The time from the alert to {@code sentAt} is the delivery time of QA-01.
  */
@@ -67,12 +67,28 @@ public final class AlertDispatch {
                 null, now, null);
     }
 
+    /** A new SMS dispatch, due at once. */
+    public static AlertDispatch pendingSms(UUID id, Alert alert, UUID userId, Instant now) {
+        return new AlertDispatch(id, alert.getId(), alert.getBuildingId(), userId, DispatchChannel.SMS, null,
+                DispatchStatus.PENDING, 0, now, null, null, now, null);
+    }
+
+    /**
+     * An SMS that is not sent because of a cap on cost, recorded as SKIPPED so that the history shows who did not
+     * get it and why.
+     */
+    public static AlertDispatch skippedSms(UUID id, Alert alert, UUID userId, String reason, Instant now) {
+        return new AlertDispatch(id, alert.getId(), alert.getBuildingId(), userId, DispatchChannel.SMS, null,
+                DispatchStatus.SKIPPED, 0, now, null, truncate(reason), now, null);
+    }
+
     /**
      * The key that makes the provider call idempotent: {@code alert:<alert id>:<user id>} for an email, with
-     * {@code :<device id>} for a push.
+     * {@code :<device id>} for a push and {@code :sms} for an SMS.
      */
     public String idempotencyKey() {
-        return "alert:" + alertId + ":" + userId + (deviceId == null ? "" : ":" + deviceId);
+        String suffix = channel == DispatchChannel.SMS ? ":sms" : deviceId == null ? "" : ":" + deviceId;
+        return "alert:" + alertId + ":" + userId + suffix;
     }
 
     public void markSent(String providerMessageId, Instant now) {

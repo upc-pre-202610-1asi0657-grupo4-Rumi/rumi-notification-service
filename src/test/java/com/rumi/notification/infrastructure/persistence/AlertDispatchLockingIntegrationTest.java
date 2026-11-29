@@ -26,6 +26,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.time.Instant;
+import com.rumi.notification.application.AlertSmsDispatchService;
+import com.rumi.notification.domain.service.SmsMessage;
+import com.rumi.notification.domain.service.SmsSender;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -38,12 +42,15 @@ import java.util.stream.IntStream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Two dispatchers at once on a real PostgreSQL (FOR UPDATE SKIP LOCKED): each email is sent once. The scheduler
- * and the listeners are off; the test calls the dispatcher itself, with a slow stand-in for the provider.
+ * Two dispatchers at once on a real PostgreSQL (FOR UPDATE SKIP LOCKED): each email is sent once, and the SMS budget
+ * (an advisory lock) keeps the hourly cap across dispatchers. The schedulers and the listeners are off; the test
+ * calls the dispatchers itself, with slow stand-ins for the providers.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
         "rumi.alerts.dispatch.enabled=false",
         "rumi.alerts.dispatch.push.enabled=false",
+        "rumi.alerts.dispatch.sms.enabled=false",
+        "rumi.alerts.sms.max-per-hour=3",
         "spring.rabbitmq.listener.simple.auto-startup=false"
 })
 class AlertDispatchLockingIntegrationTest {
@@ -73,6 +80,12 @@ class AlertDispatchLockingIntegrationTest {
         RecordingSender recordingSender() {
             return new RecordingSender();
         }
+
+        @Bean
+        @Primary
+        RecordingSmsSender recordingSmsSender() {
+            return new RecordingSmsSender();
+        }
     }
 
     @Autowired
@@ -89,6 +102,12 @@ class AlertDispatchLockingIntegrationTest {
 
     @Autowired
     private RecordingSender sender;
+
+    @Autowired
+    private AlertSmsDispatchService smsDispatchService;
+
+    @Autowired
+    private RecordingSmsSender smsSender;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -122,6 +141,50 @@ class AlertDispatchLockingIntegrationTest {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM alert_dispatches WHERE alert_id = ? AND status = 'SENT'", Integer.class,
                 alert.getId())).isEqualTo(10);
+    }
+
+    @Test
+    void twoSmsDispatchersAtTheSameTimeKeepTheCapPerHour() throws Exception {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Alert alert = alerts.save(AlertFixtures.seismicAlert(UUID.randomUUID(), AlertSeverity.CRITICAL, now));
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> IntStream.range(0, 6)
+                .forEach(index -> {
+                    UUID user = UUID.randomUUID();
+                    recipients.replaceForUser(user, List.of(new AlertRecipient(user, alert.getBuildingId(),
+                            "vecino" + index + "@rumi.pe", "+5198765432" + index)), UUID.randomUUID(), now);
+                    dispatches.addAll(List.of(AlertDispatch.pendingSms(UUID.randomUUID(), alert, user, now)));
+                }));
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> first = executor.submit(() -> smsDispatchService.dispatchBatch(3));
+            Future<Integer> second = executor.submit(() -> smsDispatchService.dispatchBatch(3));
+            assertThat(first.get(30, TimeUnit.SECONDS) + second.get(30, TimeUnit.SECONDS)).isEqualTo(3);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertThat(smsSender.keys).hasSize(3).doesNotHaveDuplicates();
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT status FROM alert_dispatches WHERE alert_id = ? AND channel = 'SMS'", String.class,
+                alert.getId())).containsOnly("SENT", "SKIPPED").filteredOn("SKIPPED"::equals).hasSize(3);
+    }
+
+    /** Takes 100 ms per SMS, so both SMS dispatchers overlap. */
+    static class RecordingSmsSender implements SmsSender {
+
+        final List<String> keys = new CopyOnWriteArrayList<>();
+
+        @Override
+        public String send(SmsMessage message) {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+            keys.add(message.idempotencyKey());
+            return "sms-" + keys.size();
+        }
     }
 
     /** Takes 100 ms per email, so both dispatchers are sending at the same time. */

@@ -64,7 +64,7 @@ CREATE TABLE alert_dispatches (
     alert_id            uuid         NOT NULL REFERENCES alerts (id),
     building_id         uuid         NOT NULL,
     user_id             uuid         NOT NULL,
-    channel             varchar(10)  NOT NULL CHECK (channel IN ('EMAIL', 'PUSH')),
+    channel             varchar(10)  NOT NULL CHECK (channel IN ('EMAIL', 'PUSH', 'SMS')),
     device_id           uuid,
     status              varchar(10)  NOT NULL CHECK (status IN ('PENDING', 'SENT', 'FAILED', 'UNKNOWN', 'SKIPPED')),
     attempts            integer      NOT NULL,

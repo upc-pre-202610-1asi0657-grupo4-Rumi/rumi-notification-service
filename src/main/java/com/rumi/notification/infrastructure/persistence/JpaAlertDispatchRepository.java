@@ -12,6 +12,9 @@ import java.util.UUID;
 @Repository
 public class JpaAlertDispatchRepository implements AlertDispatchRepository {
 
+    /** Key of the advisory lock of the SMS budget ("RUMISMS" in ASCII). */
+    static final long SMS_BUDGET_LOCK = 0x52554D49534D53L;
+
     private final SpringDataAlertDispatchRepository springDataRepository;
 
     public JpaAlertDispatchRepository(SpringDataAlertDispatchRepository springDataRepository) {
@@ -26,6 +29,12 @@ public class JpaAlertDispatchRepository implements AlertDispatchRepository {
     @Override
     public List<AlertDispatch> lockNextDue(DispatchChannel channel, Instant now, int limit) {
         return springDataRepository.lockNextDue(channel.name(), now, limit).stream().map(this::toDomain).toList();
+    }
+
+    @Override
+    public int lockSmsBudgetAndCountSentSince(Instant since) {
+        springDataRepository.lockSmsBudget(SMS_BUDGET_LOCK);
+        return springDataRepository.countSmsSentSince(since);
     }
 
     @Override
