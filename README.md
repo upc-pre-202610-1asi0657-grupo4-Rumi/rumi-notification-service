@@ -24,7 +24,8 @@ Raises and stores the alerts of a building:
 An alert moves from `OPEN` to `ACKNOWLEDGED` to `RESOLVED`.
 
 New `HIGH` and `CRITICAL` alerts are also **pushed** to every device and **emailed** to the residents and the
-administrator of the building (see "Correos de alerta" and "Integración con Firebase Cloud Messaging").
+administrator of the building (see "Correos de alerta" and "Integración con Firebase Cloud Messaging"). `CRITICAL`
+alerts also go by **SMS** to the members who consented to it (see "Integración con AWS End User Messaging SMS").
 
 ### Alert wording
 
@@ -263,10 +264,10 @@ GROUP BY d.channel;
 | Measure | How |
 |---|---|
 | Single purpose | `alert_recipients` and `alert_devices` are read only by the alert dispatchers. No endpoint returns them |
-| Minimization | Only `user_id`, `building_id` and `email`; for devices, `user_id`, token, platform and `updated_at`. `alert_dispatches` and `alert_contact_versions` hold no address and no token. An event without buildings has no email and no devices |
-| Never in logs | Logs carry the user id, the masked address (`l***@rumi.pe`) and the last 6 characters of a token (`…ABC123`); every message, command and record masks them in `toString` |
+| Minimization | Only `user_id`, `building_id`, `email` and the alert phone (only while the user consents to SMS); for devices, `user_id`, token, platform and `updated_at`. `alert_dispatches` and `alert_contact_versions` hold no address, no phone and no token. An event without buildings has no email, no phone and no devices |
+| Never in logs | Logs carry the user id, the masked address (`l***@rumi.pe`), the masked phone (`+51******321`) and the last 6 characters of a token (`…ABC123`); every message, command and record masks them in `toString` |
 | 7 days in the dead letter queue | `x-message-ttl` on `rumi.notification.alert-contact-changed.dlq` (IAM deletes its outbox rows after 7 days too) |
-| Deletion | A newer `AlertContactChanged` with fewer buildings or devices deletes their rows; a device FCM rejects is deleted. Leaving a building deletes them once `ResidentLeftBuilding` exists (pending) |
+| Deletion | A newer `AlertContactChanged` with fewer buildings or devices, or without the phone (consent withdrawn), deletes them; a device FCM rejects is deleted. Leaving a building deletes them once `ResidentLeftBuilding` exists (pending) |
 
 Pending, outside this service: telling users in the privacy policy that their email is used for safety alerts, and
 deciding with legal advice whether alert emails need an opt-out.
@@ -373,6 +374,163 @@ values are involved; none is written here, only where they go:
   retried.
 - iOS and Android apps do not exist yet; their blocks in the message are ready for them.
 
+## Integración con AWS End User Messaging SMS
+
+`CRITICAL` alerts also go by **SMS** to every member of the building who gave an alert phone **with its explicit
+consent** (IAM, "Alert phone"). Each SMS costs, so there are caps per alert and per hour.
+
+> **Status:** the SMS channel works end to end with the Fake (the default). The `aws` adapter is implemented and
+> tested against a local stub of the API, but **it has never sent a real SMS**: the AWS account of the project is on
+> the free plan, which has no access to AWS End User Messaging (see "Limitaciones conocidas").
+
+### How it works
+
+- **Who:** the members of the building whose `alert_recipients.phone` is set. IAM puts the phone in
+  `AlertContactChanged` only while the user consents; an event without it deletes it here.
+- **When:** alerts of `ALERT_SMS_MIN_SEVERITY` (`CRITICAL` by default) or more.
+- **One SMS per alert and member:** `AlertDispatchPlanner` stores one `SMS` dispatch per member with a phone, in the
+  transaction that raises the alert. `UNIQUE (alert_id, user_id, channel, device_id)` is the idempotency key, and
+  `alert_dispatches` never holds the number: the dispatcher reads it from `alert_recipients` when sending.
+- **Its own dispatcher** (`SmsDispatchScheduler`, every 1 s, batches of 20), apart from the email and push ones.
+- **Expiry:** an SMS still pending 1 h after the alert (`ALERT_SMS_MAX_DELAY`) is `SKIPPED`; the provider gets the
+  time left as time to live.
+- **Failures:** throttling, 5xx or no connection are retried (3 attempts, 5 s, 10 s... up to 1 min); a rejected
+  number, a blocked country, the spend limit or missing permissions are `FAILED`; a timeout after sending is
+  `UNKNOWN` and **never retried** (`SendTextMessage` has no idempotency key, a retry could send it twice).
+- **The text** fits one GSM-7 segment of 160 characters, with no accents or ñ (a single one turns the SMS into UCS-2,
+  70 characters, and doubles the cost). Every variable part comes from a closed set, so the longest text is known:
+
+  ```
+  RUMI ALERTA CRITICA 29/11 07:42 (Lima): anomalia detectada por sensor en su edificio. Siga el plan del edificio y a las autoridades. No es alerta oficial.
+  ```
+
+  The source is `sensor` (threshold alert) or `sensor y IGP` (seismic risk alert; 160 characters, the longest). No
+  name of the building, no link and no identifier. It never orders an evacuation (T4). `GsmAlertSmsComposerTest`
+  writes every severity and source at the widest date and checks the length and the characters; the composer and
+  `SmsMessage` also refuse at runtime a text that does not fit.
+
+### Adapters (`rumi.sms.provider`, `SMS_PROVIDER`)
+
+| Value | What it does | Class |
+|---|---|---|
+| `fake` | **Default**, also when empty. Sends nothing; the log says the SMS was "sent" with its key and the masked number (`+51******321`); its message ids start with `fake-sms-` | `FakeSmsSender` |
+| `aws` | `SendTextMessage` of AWS End User Messaging SMS (API `pinpoint-sms-voice-v2`, AWS SDK v2). **Not** the SMS API of SNS | `AwsSmsSender` |
+
+`AwsSmsSender` sends each SMS as `TRANSACTIONAL`, with no origination identity (Peru has no sender ID or long codes:
+the SMS comes from a shared number), `TimeToLive` until the alert expires (5 s to 72 h) and the optional `MaxPrice`.
+SDK retries are off (the dispatcher decides). The `MessageId` of AWS is stored in
+`alert_dispatches.provider_message_id`. Errors, by exception and `Reason` (values of the SDK model):
+
+| AWS answer | Outcome |
+|---|---|
+| `ThrottlingException`, `InternalServerException`, another 5xx, no connection | `TRANSIENT` (retried) |
+| `ConflictException` `DESTINATION_PHONE_NUMBER_NOT_VERIFIED` (sandbox) or `DESTINATION_PHONE_NUMBER_OPTED_OUT` | `PERMANENT` |
+| `ValidationException` `DESTINATION_COUNTRY_BLOCKED`, `INVALID_PARAMETER`, `PRICE_OVER_THRESHOLD`... | `PERMANENT` |
+| `ServiceQuotaExceededException` `MONTHLY_SPEND_LIMIT_REACHED_FOR_TEXT` (the spend limit) | `PERMANENT`, with a WARN |
+| `AccessDeniedException` (missing permission, `ACCOUNT_DISABLED`), `ResourceNotFoundException` | `PERMANENT` (a WARN for access) |
+| Timeout once the request was sent | `UNKNOWN` (never retried) |
+
+`last_error` and the logs keep only the exception and its `Reason`: the message of AWS may quote the number.
+
+### How to turn it on
+
+| Variable | Default | Effect |
+|---|---|---|
+| `SMS_PROVIDER` | `fake` | `fake` or `aws` |
+| `AWS_REGION` | `us-east-1` | Region of End User Messaging SMS (shared with SES) |
+| `SMS_MAX_PRICE` | empty | Maximum price per SMS in USD (for example `0.05000`); empty sends at any price |
+| `ALERT_SMS_MIN_SEVERITY` / `ALERT_SMS_MAX_DELAY` | `CRITICAL` / `PT1H` | Which alerts go by SMS, and when a pending SMS expires |
+| `ALERT_SMS_MAX_PER_ALERT` / `ALERT_SMS_MAX_PER_HOUR` | `50` / `200` | Caps on cost (see "Costos y topes") |
+| `ALERT_SMS_DISPATCH_INTERVAL` / `ALERT_SMS_DISPATCH_BATCH_SIZE` | `PT1S` / `20` | Pace of the SMS dispatcher |
+
+**Credentials** come from the default AWS chain (the role of the instance, `AWS_PROFILE`, or
+`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` in the environment); never in the code, in `application.yml` or in
+`.env.example`. The minimum IAM permission:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "sms-voice:SendTextMessage",
+    "Resource": "*",
+    "Condition": {"StringEquals": {"aws:RequestedRegion": "us-east-1"}}
+  }]
+}
+```
+
+`Resource: "*"` because the SMS goes through a shared route with no origination identity of ours; whether the
+action can be scoped to an ARN in that case is not verified.
+
+### The sandbox of AWS End User Messaging SMS
+
+A new account starts in the sandbox (AWS documentation, "SMS sandbox"):
+
+- It sends **only to verified destination numbers**, up to **10**; a number can be deleted 24 h after it was added.
+- It has a **spend limit of USD 1.00 a month** for SMS. When it is reached, AWS answers
+  `MONTHLY_SPEND_LIMIT_REACHED_FOR_TEXT` and Rumi marks those SMS `FAILED` with a WARN; nothing is sent until the
+  month ends or the limit is raised. `aws pinpoint-sms-voice-v2 describe-spend-limits` shows it, and
+  `set-text-message-spend-limit-override --monthly-limit <n>` lowers it on purpose.
+
+**Verify a destination number** (console: AWS End User Messaging SMS > Destination phone numbers, or the CLI):
+
+```bash
+aws pinpoint-sms-voice-v2 create-verified-destination-number --destination-phone-number +51987654321
+# -> VerifiedDestinationNumberId
+aws pinpoint-sms-voice-v2 send-destination-number-verification-code \
+    --verified-destination-number-id <id> --verification-channel TEXT   # only the first code is free
+aws pinpoint-sms-voice-v2 verify-destination-number \
+    --verified-destination-number-id <id> --verification-code <code>    # status VERIFIED
+```
+
+**Leave the sandbox** (production access, to send to numbers that are not verified): an AWS Support case, *Service
+limit increase*, service "AWS End User Messaging SMS (Pinpoint)", quota "SMS Production Access", value 1; one case per
+region, answered within 24 h. **Raise the spend limit**: Service Quotas > AWS End User Messaging >
+`TextMessageMonthlySpend` > *Request increase at account level*.
+
+### Costos y topes
+
+The price per SMS to Peru is in the pricing page of AWS End User Messaging SMS (not copied here: it changes). Cost of
+one `CRITICAL` alert = members of the building with an alert phone (up to `max-per-alert`) × price per SMS. Two caps
+keep a bug or a burst of alerts from emptying the balance:
+
+| Cap | Default | When it is reached |
+|---|---|---|
+| `ALERT_SMS_MAX_PER_ALERT` | 50 | The planner gives a `PENDING` SMS to the first 50 members with a phone (by user id, a stable order); the others get a `SKIPPED` dispatch with `SMS_ALERT_CAP`, so the history shows who did not get it |
+| `ALERT_SMS_MAX_PER_HOUR` | 200 | Counted when sending: SMS `SENT` or `UNKNOWN` in the last hour, across all alerts. Past it, a due SMS is `SKIPPED` with `SMS_HOURLY_CAP` and a WARN. A PostgreSQL advisory lock (`pg_advisory_xact_lock`) makes the dispatchers of several instances count one after the other |
+
+The email and the push still reach everyone: the caps apply only to SMS. With the sandbox, the USD 1.00 limit of AWS
+comes first.
+
+### How to test it
+
+- Unit tests (no network, no credentials): `SmsMessageTest` (number, GSM-7, 160 characters), `GsmAlertSmsComposerTest`
+  (every text fits), `AlertSmsPlanningTest` (CRITICAL only, members with a phone, cap per alert),
+  `AlertSmsDispatchTest` (sent, expired, no phone, retries, permanent, unknown never retried, cap per hour, the number
+  never in the log), `AwsSmsSenderTest` (the real SDK client against a local HTTP stub of the API: the request, every
+  exception and `Reason` of the table, the timeout and no connection), `SmsConfigurationTest`.
+- `AlertDispatchLockingIntegrationTest` (PostgreSQL): two SMS dispatchers at once keep the cap per hour.
+- `AlertContactChangedSubscriberIntegrationTest`: the phone of `AlertContactChanged` is stored and never logged.
+- With Docker Compose and the Fake: `rumi-backend/deploy/scripts/e2e-alert-sms.sh`.
+
+### Limitaciones conocidas
+
+- **It needs the paid plan of AWS.** The free plan has no access to AWS End User Messaging (the console sends to
+  "Complete your account setup / Free account plan access limitations"), so the `aws` adapter has never been called
+  for real: no destination was verified and no `DryRun` was made. The demo uses the Fake.
+- **It needs production access** (leaving the sandbox) to send to the numbers of real residents; in the sandbox only
+  10 verified numbers get SMS.
+- **For Peru the verification code might not arrive**: the AWS guide says the code is sent from an origination
+  identity in the country of the destination, and Peru has neither sender IDs nor long codes. Not verified.
+- No delivery receipts: `sent_at` is when AWS accepted the SMS (a configuration set with an event destination would
+  tell when the phone got it).
+- The phone is not verified by IAM with a code (a follow-up, with Cognito).
+- **Alternative for production with a RUC:** SMS Fortuna (Peruvian provider). Its site shows an example
+  `POST https://api.smscorp.pe/send` with `Authorization: Bearer <API key>` and `{"to":"+51…","message":"…","from":"…"}`
+  answering `{"status":"queued","messageId":…}`, but that host did not resolve when checked (29/11/2026), its real
+  backend asks for an approved RUC for its "API Notificaciones", and its error codes, idempotency, price and sandbox
+  are not documented in public. Only documented here, no adapter: it would be a third value of `rumi.sms.provider`.
+
 ## Integración con Amazon SES
 
 Notification has its own copy of the port `EmailSender` and of its adapters (the same as rumi-iam-service, copied
@@ -433,6 +591,17 @@ verified identity. Timeouts: 5 s per attempt, 10 s per call, no SDK retries.
   check `SELECT status, provider_message_id FROM alert_dispatches`.
 
 ### Databases created before this change
+
+The SMS of `CRITICAL` alerts add the phone to the recipients and the `SMS` channel to the dispatches:
+
+```sql
+ALTER TABLE alert_recipients ADD COLUMN phone varchar(12) CHECK (phone ~ '^\+519[0-9]{8}$');
+ALTER TABLE alert_dispatches DROP CONSTRAINT alert_dispatches_channel_check;
+ALTER TABLE alert_dispatches ADD CONSTRAINT alert_dispatches_channel_check
+    CHECK (channel IN ('EMAIL', 'PUSH', 'SMS'));
+```
+
+Before that, the alert emails (task 2 of EmailSender) and the push (T7) added:
 
 ```sql
 CREATE TABLE alert_recipients (
@@ -567,17 +736,19 @@ tables on first start.
 ```
 com.rumi.notification
 ├── application                  use cases (AlertApplicationService, AlertContactApplicationService), their commands,
-│                                the planner and the dispatcher of the alert emails, AlertEmailPolicy
+│                                the planner and the dispatchers of the alert emails, pushes and SMS (AlertSmsDispatchService),
+│                                AlertChannelPolicy, SmsCaps
 ├── domain
 │   ├── model                    Alert, SensorThreshold, AlertRecipient, AlertDispatch and their enums
 │   ├── repository               repository ports
-│   └── service                  EmailSender and PushGatewayClient ports, their messages and exceptions,
-│                                AlertEmailComposer, AlertPushComposer
+│   └── service                  EmailSender, PushGatewayClient and SmsSender ports, their messages and exceptions,
+│                                AlertEmailComposer, AlertPushComposer, AlertSmsComposer
 └── infrastructure
     ├── config                   Clock
-    ├── dispatch                 alert dispatch configuration (rumi.alerts.*), email and push schedulers
+    ├── dispatch                 alert dispatch configuration (rumi.alerts.*), email, push and SMS schedulers
     ├── email                    fake, SMTP and SES adapters, email templates and composer
     ├── push                     fake and FCM HTTP v1 adapters, service account access tokens, push composer
+    ├── sms                      fake and AWS End User Messaging SMS adapters, GSM-7 SMS composer
     ├── messaging                RabbitMQ: risk event listener, AlertContactChanged listener, queues
     ├── persistence              JPA entities and repository adapters
     ├── seed                     sample data of the dev profile
