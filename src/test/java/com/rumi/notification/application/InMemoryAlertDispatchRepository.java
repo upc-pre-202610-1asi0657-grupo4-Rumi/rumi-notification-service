@@ -14,6 +14,8 @@ import java.util.UUID;
 final class InMemoryAlertDispatchRepository implements AlertDispatchRepository {
 
     final List<AlertDispatch> dispatches = new ArrayList<>();
+    /** SMS the database would count as sent before the dispatches of this repository (other alerts). */
+    int smsSentEarlier;
 
     @Override
     public void addAll(List<AlertDispatch> added) {
@@ -38,6 +40,17 @@ final class InMemoryAlertDispatchRepository implements AlertDispatchRepository {
                 .sorted(Comparator.comparing(AlertDispatch::getCreatedAt))
                 .limit(limit)
                 .toList();
+    }
+
+    @Override
+    public int lockSmsBudgetAndCountSentSince(Instant since) {
+        return smsSentEarlier + (int) dispatches.stream()
+                .filter(dispatch -> dispatch.getChannel() == DispatchChannel.SMS)
+                .filter(dispatch -> dispatch.getStatus() == DispatchStatus.SENT
+                        || dispatch.getStatus() == DispatchStatus.UNKNOWN)
+                .filter(dispatch -> !(dispatch.getSentAt() != null ? dispatch.getSentAt()
+                        : dispatch.getNextAttemptAt()).isBefore(since))
+                .count();
     }
 
     @Override

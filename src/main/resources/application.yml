@@ -12,8 +12,8 @@ spring:
   task:
     scheduling:
       pool:
-        # The push dispatcher and the email dispatcher run on their own threads: a slow email run never holds a push.
-        size: 2
+        # The push, email and SMS dispatchers run on their own threads: a slow email run never holds a push.
+        size: 3
   web:
     # Error messages are always in English, whatever the locale of the server or the client.
     locale: en
@@ -54,6 +54,20 @@ rumi:
       configuration-set: ${SES_CONFIGURATION_SET:}
       api-call-timeout: 10s
       api-call-attempt-timeout: 5s
+  # SMS of the CRITICAL alerts (README, "Integración con AWS End User Messaging SMS"). No credentials here: the
+  # aws adapter takes them from the default AWS chain (environment, profile or the role of the instance).
+  sms:
+    # fake (default, also when empty: nothing leaves the process) or aws (AWS End User Messaging SMS, API
+    # pinpoint-sms-voice-v2; needs the paid plan of AWS and production access to send to unverified numbers).
+    provider: ${SMS_PROVIDER:fake}
+    aws:
+      region: ${AWS_REGION:us-east-1}
+      # Optional maximum price per SMS in USD (for example 0.05000); a pricier route is not used.
+      max-price: ${SMS_MAX_PRICE:}
+      connect-timeout: 3s
+      # Past it the SMS is UNKNOWN and never retried: SendTextMessage has no idempotency key.
+      api-call-attempt-timeout: 5s
+      api-call-timeout: 10s
   # Push notifications (README, "Integración con Firebase Cloud Messaging"). No credentials here: the service
   # account file is mounted read only and only its path inside the container is passed.
   push:
@@ -80,6 +94,15 @@ rumi:
       min-severity: ${ALERT_PUSH_MIN_SEVERITY:HIGH}
       # Also the time to live of the push in FCM: it never arrives later than this after the alert.
       max-delay: ${ALERT_PUSH_MAX_DELAY:PT1H}
+    sms:
+      # One SMS per member with an alert phone (only with its consent). CRITICAL only: each SMS costs.
+      min-severity: ${ALERT_SMS_MIN_SEVERITY:CRITICAL}
+      # Also the time to live of the SMS at the provider.
+      max-delay: ${ALERT_SMS_MAX_DELAY:PT1H}
+      # Caps on cost: SMS per alert (the other members get a SKIPPED dispatch) and SMS per hour across all alerts
+      # and instances (past it, due SMS are SKIPPED with a WARN). README, "Costos y topes".
+      max-per-alert: ${ALERT_SMS_MAX_PER_ALERT:50}
+      max-per-hour: ${ALERT_SMS_MAX_PER_HOUR:200}
     dispatch:
       enabled: ${ALERT_DISPATCH_ENABLED:true}
       # Pace of the dispatcher: up to batch-size emails per run, a pause of interval between runs. The emails of
@@ -99,6 +122,15 @@ rumi:
         # FCM, if longer).
         max-attempts: 5
         initial-backoff: PT2S
+        max-backoff: PT1M
+      # SMS dispatcher, apart from the others. Failures that retrying can fix: 3 attempts, waiting 5 s, 10 s... up
+      # to 1 min. A timeout after sending (UNKNOWN) is never retried: the provider has no idempotency key.
+      sms:
+        enabled: ${ALERT_SMS_DISPATCH_ENABLED:true}
+        interval: ${ALERT_SMS_DISPATCH_INTERVAL:PT1S}
+        batch-size: ${ALERT_SMS_DISPATCH_BATCH_SIZE:20}
+        max-attempts: 3
+        initial-backoff: PT5S
         max-backoff: PT1M
 
 springdoc:

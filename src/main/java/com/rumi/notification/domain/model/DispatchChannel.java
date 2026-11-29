@@ -7,5 +7,7 @@ public enum DispatchChannel {
     /** One email per member of the building (backup channel). */
     EMAIL,
     /** One push notification per device of each member (Firebase Cloud Messaging; the fast channel of QA-01). */
-    PUSH
+    PUSH,
+    /** One SMS per member with an alert phone, only for CRITICAL alerts (each SMS costs). */
+    SMS
 }

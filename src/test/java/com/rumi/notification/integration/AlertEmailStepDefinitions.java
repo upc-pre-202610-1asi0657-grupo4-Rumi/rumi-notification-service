@@ -44,7 +44,7 @@ public class AlertEmailStepDefinitions {
         int index = 0;
         for (UUID member : members) {
             contacts.apply(new ApplyAlertContactCommand(UUID.randomUUID(), member, List.of(alerts.buildingId()),
-                    emails.get(index++), List.of(), Instant.now()));
+                    emails.get(index++), null, List.of(), Instant.now()));
         }
     }
 
@@ -58,7 +58,7 @@ public class AlertEmailStepDefinitions {
                     Instant.now()));
         }
         contacts.apply(new ApplyAlertContactCommand(UUID.randomUUID(), member, List.of(alerts.buildingId()), email,
-                devices, Instant.now()));
+                null, devices, Instant.now()));
     }
 
     @Then("each device gets one push and the member gets one email")

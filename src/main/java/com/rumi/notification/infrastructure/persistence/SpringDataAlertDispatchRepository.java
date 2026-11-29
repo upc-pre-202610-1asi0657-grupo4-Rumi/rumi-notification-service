@@ -24,4 +24,18 @@ public interface SpringDataAlertDispatchRepository extends JpaRepository<AlertDi
                                              @Param("limit") int limit);
 
     List<AlertDispatchJpaEntity> findByAlertIdOrderByUserIdAsc(UUID alertId);
+
+    /** Transaction-level advisory lock of the SMS budget; released when the transaction ends. */
+    @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(:key)) AS budget", nativeQuery = true)
+    Integer lockSmsBudget(@Param("key") long key);
+
+    /**
+     * SMS sent, or maybe sent (UNKNOWN), since {@code since}. An UNKNOWN dispatch has no sent_at: its last attempt
+     * was due at next_attempt_at.
+     */
+    @Query(value = """
+            SELECT count(*) FROM alert_dispatches
+            WHERE channel = 'SMS' AND status IN ('SENT', 'UNKNOWN')
+              AND COALESCE(sent_at, next_attempt_at) >= :since""", nativeQuery = true)
+    int countSmsSentSince(@Param("since") Instant since);
 }

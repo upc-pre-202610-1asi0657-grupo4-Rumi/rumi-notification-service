@@ -39,7 +39,7 @@ class AlertApplicationServiceTest {
     private final Clock clock = Clock.fixed(AlertFixtures.NOW, ZoneOffset.UTC);
     private final AlertApplicationService service = new AlertApplicationService(alertRepository, thresholdRepository,
             new AlertDispatchPlanner(recipients, devices, dispatches, AlertChannelPolicies.DEFAULT,
-                    AlertChannelPolicies.PUSH, clock), clock);
+                    AlertChannelPolicies.PUSH, AlertChannelPolicies.SMS, AlertChannelPolicies.SMS_CAPS, clock), clock);
 
     private CreateAlertFromRiskCommand risk(UUID riskIndexId, String level) {
         return new CreateAlertFromRiskCommand(BUILDING_ID, riskIndexId, UUID.randomUUID(), level,

@@ -72,6 +72,23 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <!-- AWS End User Messaging SMS adapter of SmsSender (API pinpoint-sms-voice-v2, not SNS). Only the
+             synchronous Apache HTTP client is used. -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>pinpointsmsvoicev2</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- Compile scope: the SMS client sets its connection timeout on the Apache HTTP client builder. -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>apache-client</artifactId>
+        </dependency>
         <!-- OAuth 2.0 access tokens from the Firebase service account for the FCM HTTP v1 adapter (no Admin SDK). -->
         <dependency>
             <groupId>com.google.auth</groupId>
