@@ -37,9 +37,14 @@ class AlertDispatchServiceTest {
     private final ScriptedSender sender = new ScriptedSender();
     private final MovableClock clock = new MovableClock(AlertFixtures.NOW);
     private final AlertDispatchService service = new AlertDispatchService(dispatches, alerts, recipients,
+            new InMemoryAlertDeviceRepository(),
             (alert, recipient, key) -> new EmailMessage(recipient.email(), "[Rumi] " + alert.getTitle(),
                     "<p>" + alert.getMessage() + "</p>", alert.getMessage(), key),
-            sender, AlertEmailPolicies.DEFAULT, clock);
+            sender, (alert, device, key, ttl) -> {
+                throw new AssertionError("no push in the email tests");
+            }, message -> {
+                throw new AssertionError("no push in the email tests");
+            }, AlertChannelPolicies.DEFAULT, AlertChannelPolicies.PUSH, clock);
 
     private Alert alert;
     private AlertDispatch dispatch;
@@ -50,13 +55,13 @@ class AlertDispatchServiceTest {
         recipients.replaceForUser(USER_ID,
                 List.of(new AlertRecipient(USER_ID, alert.getBuildingId(), "luis.quispe@rumi.pe")),
                 UUID.randomUUID(), AlertFixtures.NOW);
-        dispatch = AlertDispatch.pending(UUID.randomUUID(), alert, USER_ID, DispatchChannel.EMAIL, AlertFixtures.NOW);
+        dispatch = AlertDispatch.pendingEmail(UUID.randomUUID(), alert, USER_ID, AlertFixtures.NOW);
         dispatches.addAll(List.of(dispatch));
     }
 
     @Test
     void sendsTheEmailToTheCurrentAddressWithTheKeyOfTheAlertAndTheUser() {
-        assertThat(service.dispatchBatch(20)).isEqualTo(1);
+        assertThat(service.dispatchBatch(DispatchChannel.EMAIL, 20)).isEqualTo(1);
 
         assertThat(dispatch.getStatus()).isEqualTo(DispatchStatus.SENT);
         assertThat(dispatch.getSentAt()).isEqualTo(AlertFixtures.NOW);
@@ -67,7 +72,7 @@ class AlertDispatchServiceTest {
             assertThat(message.idempotencyKey()).isEqualTo("alert:" + alert.getId() + ":" + USER_ID);
         });
 
-        assertThat(service.dispatchBatch(20)).as("a sent dispatch is never picked again").isZero();
+        assertThat(service.dispatchBatch(DispatchChannel.EMAIL, 20)).as("a sent dispatch is never picked again").isZero();
         assertThat(sender.sent).hasSize(1);
     }
 
@@ -76,19 +81,19 @@ class AlertDispatchServiceTest {
         sender.failNext(EmailSendException.Outcome.TRANSIENT);
         sender.failNext(EmailSendException.Outcome.TRANSIENT);
 
-        service.dispatchBatch(20);
+        service.dispatchBatch(DispatchChannel.EMAIL, 20);
         assertThat(dispatch.getStatus()).isEqualTo(DispatchStatus.PENDING);
         assertThat(dispatch.getNextAttemptAt()).isEqualTo(AlertFixtures.NOW.plusSeconds(5));
 
-        service.dispatchBatch(20);
+        service.dispatchBatch(DispatchChannel.EMAIL, 20);
         assertThat(sender.calls).as("not due yet").isEqualTo(1);
 
         clock.advance(Duration.ofSeconds(5));
-        service.dispatchBatch(20);
+        service.dispatchBatch(DispatchChannel.EMAIL, 20);
         assertThat(dispatch.getNextAttemptAt()).as("the wait doubles").isEqualTo(clock.instant().plusSeconds(10));
 
         clock.advance(Duration.ofSeconds(10));
-        assertThat(service.dispatchBatch(20)).isEqualTo(1);
+        assertThat(service.dispatchBatch(DispatchChannel.EMAIL, 20)).isEqualTo(1);
         assertThat(dispatch.getStatus()).isEqualTo(DispatchStatus.SENT);
         assertThat(dispatch.getAttempts()).isEqualTo(3);
         assertThat(dispatch.getLastError()).isNull();
@@ -101,7 +106,7 @@ class AlertDispatchServiceTest {
         }
 
         for (int attempt = 0; attempt < 5; attempt++) {
-            service.dispatchBatch(20);
+            service.dispatchBatch(DispatchChannel.EMAIL, 20);
             clock.advance(Duration.ofMinutes(5));
         }
 
@@ -114,9 +119,9 @@ class AlertDispatchServiceTest {
     void aPermanentFailureIsNotRetried() {
         sender.failNext(EmailSendException.Outcome.PERMANENT);
 
-        service.dispatchBatch(20);
+        service.dispatchBatch(DispatchChannel.EMAIL, 20);
         clock.advance(Duration.ofMinutes(10));
-        service.dispatchBatch(20);
+        service.dispatchBatch(DispatchChannel.EMAIL, 20);
 
         assertThat(dispatch.getStatus()).isEqualTo(DispatchStatus.FAILED);
         assertThat(sender.calls).isEqualTo(1);
@@ -126,9 +131,9 @@ class AlertDispatchServiceTest {
     void anUnknownOutcomeIsNotRetriedSoTheEmailNeverGoesTwice() {
         sender.failNext(EmailSendException.Outcome.UNKNOWN);
 
-        service.dispatchBatch(20);
+        service.dispatchBatch(DispatchChannel.EMAIL, 20);
         clock.advance(Duration.ofMinutes(10));
-        service.dispatchBatch(20);
+        service.dispatchBatch(DispatchChannel.EMAIL, 20);
 
         assertThat(dispatch.getStatus()).isEqualTo(DispatchStatus.UNKNOWN);
         assertThat(sender.calls).isEqualTo(1);
@@ -138,7 +143,7 @@ class AlertDispatchServiceTest {
     void aUserWhoLeftTheBuildingIsSkipped() {
         recipients.replaceForUser(USER_ID, List.of(), UUID.randomUUID(), AlertFixtures.NOW.plusSeconds(1));
 
-        service.dispatchBatch(20);
+        service.dispatchBatch(DispatchChannel.EMAIL, 20);
 
         assertThat(dispatch.getStatus()).isEqualTo(DispatchStatus.SKIPPED);
         assertThat(dispatch.getLastError()).isEqualTo("The user no longer gets the alerts of the building");
@@ -148,10 +153,10 @@ class AlertDispatchServiceTest {
     @Test
     void anEmailStillPendingAnHourAfterTheAlertIsSkipped() {
         sender.failNext(EmailSendException.Outcome.TRANSIENT);
-        service.dispatchBatch(20);
+        service.dispatchBatch(DispatchChannel.EMAIL, 20);
 
         clock.advance(Duration.ofHours(1).plusSeconds(1));
-        service.dispatchBatch(20);
+        service.dispatchBatch(DispatchChannel.EMAIL, 20);
 
         assertThat(dispatch.getStatus()).isEqualTo(DispatchStatus.SKIPPED);
         assertThat(dispatch.getLastError()).startsWith("Expired");
@@ -165,12 +170,12 @@ class AlertDispatchServiceTest {
         recipients.replaceForUser(otherUser,
                 List.of(new AlertRecipient(otherUser, alert.getBuildingId(), "ana@rumi.pe")),
                 UUID.randomUUID(), AlertFixtures.NOW);
-        AlertDispatch other = AlertDispatch.pending(UUID.randomUUID(), alert, otherUser, DispatchChannel.EMAIL,
+        AlertDispatch other = AlertDispatch.pendingEmail(UUID.randomUUID(), alert, otherUser,
                 AlertFixtures.NOW.plusMillis(1));
         dispatches.addAll(List.of(other));
         clock.advance(Duration.ofMillis(1));
 
-        assertThat(service.dispatchBatch(20)).isEqualTo(1);
+        assertThat(service.dispatchBatch(DispatchChannel.EMAIL, 20)).isEqualTo(1);
 
         assertThat(dispatch.getStatus()).isEqualTo(DispatchStatus.FAILED);
         assertThat(dispatch.getLastError()).isEqualTo("Unexpected IllegalStateException while sending the email");
@@ -184,12 +189,12 @@ class AlertDispatchServiceTest {
             recipients.replaceForUser(user, List.of(new AlertRecipient(user, alert.getBuildingId(), "r@rumi.pe")),
                     UUID.randomUUID(), AlertFixtures.NOW);
             dispatches.addAll(List.of(
-                    AlertDispatch.pending(UUID.randomUUID(), alert, user, DispatchChannel.EMAIL, AlertFixtures.NOW)));
+                    AlertDispatch.pendingEmail(UUID.randomUUID(), alert, user, AlertFixtures.NOW)));
         }
 
-        assertThat(service.dispatchBatch(2)).isEqualTo(2);
-        assertThat(service.dispatchBatch(2)).isEqualTo(2);
-        assertThat(service.dispatchBatch(2)).isEqualTo(1);
+        assertThat(service.dispatchBatch(DispatchChannel.EMAIL, 2)).isEqualTo(2);
+        assertThat(service.dispatchBatch(DispatchChannel.EMAIL, 2)).isEqualTo(2);
+        assertThat(service.dispatchBatch(DispatchChannel.EMAIL, 2)).isEqualTo(1);
     }
 
     /** Answers with the scripted failures first, then succeeds. */

@@ -1,6 +1,7 @@
 package com.rumi.notification.application;
 
 import com.rumi.notification.domain.model.AlertDispatch;
+import com.rumi.notification.domain.model.DispatchChannel;
 import com.rumi.notification.domain.model.DispatchStatus;
 import com.rumi.notification.domain.repository.AlertDispatchRepository;
 
@@ -19,7 +20,8 @@ final class InMemoryAlertDispatchRepository implements AlertDispatchRepository {
         for (AlertDispatch dispatch : added) {
             boolean duplicate = dispatches.stream().anyMatch(existing -> existing.getAlertId()
                     .equals(dispatch.getAlertId()) && existing.getUserId().equals(dispatch.getUserId())
-                    && existing.getChannel() == dispatch.getChannel());
+                    && existing.getChannel() == dispatch.getChannel()
+                    && java.util.Objects.equals(existing.getDeviceId(), dispatch.getDeviceId()));
             if (duplicate) {
                 throw new IllegalStateException("Duplicate dispatch " + dispatch.idempotencyKey());
             }
@@ -28,8 +30,9 @@ final class InMemoryAlertDispatchRepository implements AlertDispatchRepository {
     }
 
     @Override
-    public List<AlertDispatch> lockNextDue(Instant now, int limit) {
+    public List<AlertDispatch> lockNextDue(DispatchChannel channel, Instant now, int limit) {
         return dispatches.stream()
+                .filter(dispatch -> dispatch.getChannel() == channel)
                 .filter(dispatch -> dispatch.getStatus() == DispatchStatus.PENDING
                         && !dispatch.getNextAttemptAt().isAfter(now))
                 .sorted(Comparator.comparing(AlertDispatch::getCreatedAt))

@@ -6,10 +6,11 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * One alert to deliver to one member of the building through one channel (today EMAIL; T7 adds PUSH). It is
- * created PENDING in the transaction that raises the alert and ends SENT, FAILED, UNKNOWN or SKIPPED. One dispatch
- * per alert, user and channel: that is the idempotency key, so an alert never reaches a user twice through the same
- * channel. It never holds the address: the dispatcher reads it from the recipients when it sends.
+ * One alert to deliver to one member of the building through one channel: EMAIL (one per member) or PUSH (one per
+ * device of the member, {@code deviceId}). It is created PENDING in the transaction that raises the alert and ends
+ * SENT, FAILED, UNKNOWN or SKIPPED. One dispatch per alert, user, channel and device: that is the idempotency key, so
+ * an alert never reaches a user twice through the same channel and device. It never holds the address nor the token:
+ * the dispatcher reads them from the recipients and the devices when it sends.
  * <p>
  * The time from the alert to {@code sentAt} is the delivery time of QA-01.
  */
@@ -22,6 +23,7 @@ public final class AlertDispatch {
     private final UUID buildingId;
     private final UUID userId;
     private final DispatchChannel channel;
+    private final UUID deviceId;
     private final Instant createdAt;
     private DispatchStatus status;
     private int attempts;
@@ -32,13 +34,17 @@ public final class AlertDispatch {
 
     @SuppressWarnings("java:S107")
     public AlertDispatch(UUID id, UUID alertId, UUID buildingId, UUID userId, DispatchChannel channel,
-                         DispatchStatus status, int attempts, Instant nextAttemptAt, String providerMessageId,
-                         String lastError, Instant createdAt, Instant sentAt) {
+                         UUID deviceId, DispatchStatus status, int attempts, Instant nextAttemptAt,
+                         String providerMessageId, String lastError, Instant createdAt, Instant sentAt) {
         this.id = Objects.requireNonNull(id, "Dispatch id is required");
         this.alertId = Objects.requireNonNull(alertId, "Alert id is required");
         this.buildingId = Objects.requireNonNull(buildingId, "Building id is required");
         this.userId = Objects.requireNonNull(userId, "User id is required");
         this.channel = Objects.requireNonNull(channel, "Channel is required");
+        if ((channel == DispatchChannel.PUSH) != (deviceId != null)) {
+            throw new IllegalArgumentException("A push dispatch needs a device, and only a push dispatch has one");
+        }
+        this.deviceId = deviceId;
         this.status = Objects.requireNonNull(status, "Status is required");
         this.attempts = attempts;
         this.nextAttemptAt = Objects.requireNonNull(nextAttemptAt, "Next attempt time is required");
@@ -48,15 +54,25 @@ public final class AlertDispatch {
         this.sentAt = sentAt;
     }
 
-    /** A new dispatch, due at once. */
-    public static AlertDispatch pending(UUID id, Alert alert, UUID userId, DispatchChannel channel, Instant now) {
-        return new AlertDispatch(id, alert.getId(), alert.getBuildingId(), userId, channel, DispatchStatus.PENDING,
-                0, now, null, null, now, null);
+    /** A new email dispatch, due at once. */
+    public static AlertDispatch pendingEmail(UUID id, Alert alert, UUID userId, Instant now) {
+        return new AlertDispatch(id, alert.getId(), alert.getBuildingId(), userId, DispatchChannel.EMAIL, null,
+                DispatchStatus.PENDING, 0, now, null, null, now, null);
     }
 
-    /** The key that makes the provider call idempotent: {@code alert:<alert id>:<user id>}. */
+    /** A new push dispatch to one device of the user, due at once. */
+    public static AlertDispatch pendingPush(UUID id, Alert alert, UUID userId, UUID deviceId, Instant now) {
+        return new AlertDispatch(id, alert.getId(), alert.getBuildingId(), userId, DispatchChannel.PUSH,
+                Objects.requireNonNull(deviceId, "Device id is required"), DispatchStatus.PENDING, 0, now, null,
+                null, now, null);
+    }
+
+    /**
+     * The key that makes the provider call idempotent: {@code alert:<alert id>:<user id>} for an email, with
+     * {@code :<device id>} for a push.
+     */
     public String idempotencyKey() {
-        return "alert:" + alertId + ":" + userId;
+        return "alert:" + alertId + ":" + userId + (deviceId == null ? "" : ":" + deviceId);
     }
 
     public void markSent(String providerMessageId, Instant now) {
@@ -74,6 +90,14 @@ public final class AlertDispatch {
      */
     public void recordTransientFailure(String error, Instant now, int maxAttempts, Duration initialBackoff,
                                        Duration maxBackoff) {
+        recordTransientFailure(error, now, maxAttempts, initialBackoff, maxBackoff, null);
+    }
+
+    /**
+     * Same, but waiting at least {@code retryAfter} when the provider asked for it (a Retry-After header).
+     */
+    public void recordTransientFailure(String error, Instant now, int maxAttempts, Duration initialBackoff,
+                                       Duration maxBackoff, Duration retryAfter) {
         requirePending();
         this.attempts++;
         this.lastError = truncate(error);
@@ -82,7 +106,11 @@ public final class AlertDispatch {
             return;
         }
         Duration delay = initialBackoff.multipliedBy(1L << Math.min(attempts - 1, 30));
-        this.nextAttemptAt = now.plus(delay.compareTo(maxBackoff) > 0 ? maxBackoff : delay);
+        delay = delay.compareTo(maxBackoff) > 0 ? maxBackoff : delay;
+        if (retryAfter != null && retryAfter.compareTo(delay) > 0) {
+            delay = retryAfter;
+        }
+        this.nextAttemptAt = now.plus(delay);
     }
 
     /** The provider refused the message for good (for example, a rejected address). */
@@ -101,7 +129,10 @@ public final class AlertDispatch {
         this.lastError = truncate(error);
     }
 
-    /** Not sent, and never will be: the recipient left the building, or the alert is too old to be useful. */
+    /**
+     * Not sent, and never will be: the recipient left the building, the device is gone, or the alert is too old to
+     * be useful.
+     */
     public void skip(String reason) {
         requirePending();
         this.status = DispatchStatus.SKIPPED;
@@ -136,6 +167,11 @@ public final class AlertDispatch {
 
     public DispatchChannel getChannel() {
         return channel;
+    }
+
+    /** The device of a push dispatch; null for an email. */
+    public UUID getDeviceId() {
+        return deviceId;
     }
 
     public DispatchStatus getStatus() {

@@ -9,6 +9,11 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+  task:
+    scheduling:
+      pool:
+        # The push dispatcher and the email dispatcher run on their own threads: a slow email run never holds a push.
+        size: 2
   web:
     # Error messages are always in English, whatever the locale of the server or the client.
     locale: en
@@ -64,12 +69,17 @@ rumi:
   # Alert emails (README, "Correos de alerta"): one email per member of the building for each new alert of
   # min-severity or more, sent by a dispatcher that reads alert_dispatches.
   alerts:
-    # Page of the frontend that shows an alert; the email links to <app-url>/<alert id>.
+    # Page of the frontend that shows an alert; emails and pushes link to <app-url>/<alert id>.
     app-url: ${ALERT_APP_URL:http://localhost:4200/alerts}
     email:
       min-severity: ${ALERT_EMAIL_MIN_SEVERITY:HIGH}
       # An email still pending this long after the alert is skipped (the alert stays in the app).
       max-delay: ${ALERT_EMAIL_MAX_DELAY:PT1H}
+    push:
+      # One push per device of each member of the building (T7); the fast channel of QA-01.
+      min-severity: ${ALERT_PUSH_MIN_SEVERITY:HIGH}
+      # Also the time to live of the push in FCM: it never arrives later than this after the alert.
+      max-delay: ${ALERT_PUSH_MAX_DELAY:PT1H}
     dispatch:
       enabled: ${ALERT_DISPATCH_ENABLED:true}
       # Pace of the dispatcher: up to batch-size emails per run, a pause of interval between runs. The emails of
@@ -80,6 +90,16 @@ rumi:
       max-attempts: 5
       initial-backoff: PT5S
       max-backoff: PT5M
+      # Push dispatcher, apart from the email one so that emails waiting never delay a push.
+      push:
+        enabled: ${ALERT_PUSH_DISPATCH_ENABLED:true}
+        interval: ${ALERT_PUSH_DISPATCH_INTERVAL:PT0.5S}
+        batch-size: ${ALERT_PUSH_DISPATCH_BATCH_SIZE:100}
+        # Failures that retrying can fix: 5 attempts, waiting 2 s, 4 s, 8 s... up to 1 min (or the Retry-After of
+        # FCM, if longer).
+        max-attempts: 5
+        initial-backoff: PT2S
+        max-backoff: PT1M
 
 springdoc:
   api-docs:

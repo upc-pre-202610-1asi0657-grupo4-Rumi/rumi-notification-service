@@ -43,6 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
         "rumi.alerts.dispatch.enabled=false",
+        "rumi.alerts.dispatch.push.enabled=false",
         "spring.rabbitmq.listener.simple.auto-startup=false"
 })
 class AlertDispatchLockingIntegrationTest {
@@ -105,13 +106,13 @@ class AlertDispatchLockingIntegrationTest {
                     recipients.replaceForUser(user, List.of(new AlertRecipient(user, alert.getBuildingId(),
                             "vecino" + index + "@rumi.pe")), UUID.randomUUID(), now);
                     dispatches.addAll(List.of(
-                            AlertDispatch.pending(UUID.randomUUID(), alert, user, DispatchChannel.EMAIL, now)));
+                            AlertDispatch.pendingEmail(UUID.randomUUID(), alert, user, now)));
                 }));
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
-            Future<Integer> first = executor.submit(() -> dispatchService.dispatchBatch(5));
-            Future<Integer> second = executor.submit(() -> dispatchService.dispatchBatch(5));
+            Future<Integer> first = executor.submit(() -> dispatchService.dispatchBatch(DispatchChannel.EMAIL, 5));
+            Future<Integer> second = executor.submit(() -> dispatchService.dispatchBatch(DispatchChannel.EMAIL, 5));
             assertThat(first.get(30, TimeUnit.SECONDS) + second.get(30, TimeUnit.SECONDS)).isEqualTo(10);
         } finally {
             executor.shutdownNow();

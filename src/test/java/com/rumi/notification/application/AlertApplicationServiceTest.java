@@ -2,13 +2,16 @@ package com.rumi.notification.application;
 
 import com.rumi.notification.AlertFixtures;
 import com.rumi.notification.domain.model.Alert;
+import com.rumi.notification.domain.model.AlertDevice;
 import com.rumi.notification.domain.model.AlertDispatch;
 import com.rumi.notification.domain.model.AlertRecipient;
 import com.rumi.notification.domain.model.AlertSeverity;
 import com.rumi.notification.domain.model.AlertStateException;
 import com.rumi.notification.domain.model.AlertStatus;
 import com.rumi.notification.domain.model.AlertType;
+import com.rumi.notification.domain.model.DevicePlatform;
 import com.rumi.notification.domain.model.DispatchChannel;
+import com.rumi.notification.domain.repository.AlertDeviceRepository;
 import com.rumi.notification.domain.model.DispatchStatus;
 import com.rumi.notification.domain.model.SensorThreshold;
 import org.junit.jupiter.api.Test;
@@ -32,9 +35,11 @@ class AlertApplicationServiceTest {
     private final InMemorySensorThresholdRepository thresholdRepository = new InMemorySensorThresholdRepository();
     private final InMemoryAlertRecipientRepository recipients = new InMemoryAlertRecipientRepository();
     private final InMemoryAlertDispatchRepository dispatches = new InMemoryAlertDispatchRepository();
+    private final InMemoryAlertDeviceRepository devices = new InMemoryAlertDeviceRepository();
     private final Clock clock = Clock.fixed(AlertFixtures.NOW, ZoneOffset.UTC);
     private final AlertApplicationService service = new AlertApplicationService(alertRepository, thresholdRepository,
-            new AlertDispatchPlanner(recipients, dispatches, AlertEmailPolicies.DEFAULT, clock), clock);
+            new AlertDispatchPlanner(recipients, devices, dispatches, AlertChannelPolicies.DEFAULT,
+                    AlertChannelPolicies.PUSH, clock), clock);
 
     private CreateAlertFromRiskCommand risk(UUID riskIndexId, String level) {
         return new CreateAlertFromRiskCommand(BUILDING_ID, riskIndexId, UUID.randomUUID(), level,
@@ -98,6 +103,39 @@ class AlertApplicationServiceTest {
                 .containsExactlyInAnyOrder(
                         tuple(resident, DispatchChannel.EMAIL, DispatchStatus.PENDING),
                         tuple(administrator, DispatchChannel.EMAIL, DispatchStatus.PENDING));
+    }
+
+    @Test
+    void aCriticalAlertPlansOnePushPerDeviceOfEachMemberAndOneEmailPerMember() {
+        UUID resident = UUID.randomUUID();
+        recipients.replaceForUser(resident, List.of(new AlertRecipient(resident, BUILDING_ID, "luis@rumi.pe")),
+                UUID.randomUUID(), AlertFixtures.NOW);
+        devices.replaceForUser(resident, List.of(
+                new AlertDeviceRepository.IncomingDevice("token-phone", DevicePlatform.ANDROID, AlertFixtures.NOW),
+                new AlertDeviceRepository.IncomingDevice("token-browser", DevicePlatform.WEB, AlertFixtures.NOW)));
+
+        Alert alert = service.createAlertFromRisk(risk(UUID.randomUUID(), "CRITICAL"));
+
+        List<AlertDispatch> planned = dispatches.findByAlertId(alert.getId());
+        assertThat(planned).extracting(AlertDispatch::getChannel)
+                .containsExactlyInAnyOrder(DispatchChannel.PUSH, DispatchChannel.PUSH, DispatchChannel.EMAIL);
+        assertThat(planned).filteredOn(dispatch -> dispatch.getChannel() == DispatchChannel.PUSH)
+                .extracting(AlertDispatch::getDeviceId)
+                .containsExactlyInAnyOrderElementsOf(devices.findByUserId(resident).stream()
+                        .map(AlertDevice::id).toList());
+    }
+
+    @Test
+    void aMediumAlertIsNeitherPushedNorEmailed() {
+        UUID resident = UUID.randomUUID();
+        recipients.replaceForUser(resident, List.of(new AlertRecipient(resident, BUILDING_ID, "luis@rumi.pe")),
+                UUID.randomUUID(), AlertFixtures.NOW);
+        devices.replaceForUser(resident, List.of(
+                new AlertDeviceRepository.IncomingDevice("token-phone", DevicePlatform.ANDROID, AlertFixtures.NOW)));
+
+        Alert alert = service.createAlertFromRisk(risk(UUID.randomUUID(), "MEDIUM"));
+
+        assertThat(dispatches.findByAlertId(alert.getId())).isEmpty();
     }
 
     @Test

@@ -3,7 +3,9 @@ package com.rumi.notification.infrastructure.email;
 import com.icegreen.greenmail.configuration.GreenMailConfiguration;
 import com.icegreen.greenmail.junit5.GreenMailExtension;
 import com.icegreen.greenmail.util.ServerSetup;
+import com.rumi.notification.domain.service.PushGatewayClient;
 import com.rumi.notification.infrastructure.messaging.rabbitmq.AlertContactMessagingConfiguration;
+import com.rumi.notification.infrastructure.push.FakePushGatewayClient;
 import com.rumi.notification.infrastructure.messaging.rabbitmq.NotificationMessagingConfiguration;
 import jakarta.mail.BodyPart;
 import jakarta.mail.internet.MimeMessage;
@@ -54,6 +56,7 @@ class AlertEmailIntegrationTest {
     private static final String RESIDENT_EMAIL = "luis.quispe@rumi.pe";
     private static final String ADMINISTRATOR_EMAIL = "ana.torres@rumi.pe";
     private static final String NEIGHBOR_EMAIL = "otro.vecino@rumi.pe";
+    private static final String DEVICE_TOKEN = "fcm-token-of-the-resident-browser-QWE456";
 
     static {
         POSTGRES.start();
@@ -86,17 +89,21 @@ class AlertEmailIntegrationTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private PushGatewayClient pushClient;
+
     @Test
-    void aCriticalAlertIsEmailedOnceToEachMemberOfTheBuildingAndToNobodyElse(CapturedOutput output)
+    void aCriticalAlertIsPushedAndEmailedOnceToEachMemberOfTheBuildingAndToNobodyElse(CapturedOutput output)
             throws Exception {
         UUID building = UUID.randomUUID();
         UUID otherBuilding = UUID.randomUUID();
         UUID resident = UUID.randomUUID();
         UUID administrator = UUID.randomUUID();
-        contact(resident, building, RESIDENT_EMAIL);
+        contact(resident, building, RESIDENT_EMAIL, DEVICE_TOKEN);
         contact(administrator, building, ADMINISTRATOR_EMAIL);
         contact(UUID.randomUUID(), otherBuilding, NEIGHBOR_EMAIL);
-        awaitUntil(() -> count("SELECT count(*) FROM alert_recipients") >= 3);
+        awaitUntil(() -> count("SELECT count(*) FROM alert_recipients") >= 3
+                && count("SELECT count(*) FROM alert_devices") == 1);
 
         String risk = risk(building, UUID.randomUUID(), "CRITICAL");
         publishRisk(risk);
@@ -114,10 +121,17 @@ class AlertEmailIntegrationTest {
                 .contains("Tu correo se usa solo para enviarte")
                 .containsPattern("Ver la alerta en Rumi: http://localhost:4200/alerts/[0-9a-f-]{36}")
                 .doesNotContain(RESIDENT_EMAIL);
-        awaitUntil(() -> count("SELECT count(*) FROM alert_dispatches WHERE status = 'SENT'") == 2);
+        awaitUntil(() -> count("SELECT count(*) FROM alert_dispatches WHERE status = 'SENT'") == 3);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM alert_dispatches WHERE sent_at IS NOT NULL AND provider_message_id IS NOT NULL",
-                Integer.class)).isEqualTo(2);
+                Integer.class)).isEqualTo(3);
+        // One push, to the only device of the building (the fake provider of the tests).
+        assertThat(count("SELECT count(*) FROM alert_dispatches WHERE channel = 'PUSH' AND device_id IS NOT NULL"))
+                .isEqualTo(1);
+        assertThat(((FakePushGatewayClient) pushClient).sent()).singleElement().satisfies(push -> {
+            assertThat(push.token()).isEqualTo(DEVICE_TOKEN);
+            assertThat(push.title()).isEqualTo("Rumi · Alerta CRÍTICA");
+        });
 
         // The same risk event again (a redelivery) and a MEDIUM alert: no new email.
         publishRisk(risk);
@@ -125,18 +139,26 @@ class AlertEmailIntegrationTest {
         awaitUntil(() -> count("SELECT count(*) FROM alerts") == 2);
         Thread.sleep(1_500);
         assertThat(SMTP.getReceivedMessages()).hasSize(2);
-        assertThat(count("SELECT count(*) FROM alert_dispatches")).isEqualTo(2);
+        assertThat(count("SELECT count(*) FROM alert_dispatches")).isEqualTo(3);
+        assertThat(((FakePushGatewayClient) pushClient).sent()).hasSize(1);
 
         // GreenMail (the test SMTP server, not Rumi) logs the mailboxes it creates; Rumi's own lines must not.
         assertThat(output.getAll().lines().filter(line -> !line.contains("c.icegreen.greenmail")))
                 .noneMatch(line -> line.contains(RESIDENT_EMAIL) || line.contains(ADMINISTRATOR_EMAIL)
-                        || line.contains(NEIGHBOR_EMAIL));
+                        || line.contains(NEIGHBOR_EMAIL) || line.contains(DEVICE_TOKEN));
         assertThat(output.getAll()).contains("l***@rumi.pe");
     }
 
     private void contact(UUID userId, UUID buildingId, String email) {
+        contact(userId, buildingId, email, null);
+    }
+
+    private void contact(UUID userId, UUID buildingId, String email, String deviceToken) {
+        String devices = deviceToken == null ? "[]" : "[{\"token\":\"" + deviceToken
+                + "\",\"platform\":\"WEB\",\"updatedAt\":\"" + Instant.now() + "\"}]";
         String json = "{\"eventId\":\"" + UUID.randomUUID() + "\",\"userId\":\"" + userId + "\",\"buildingIds\":[\""
-                + buildingId + "\"],\"email\":\"" + email + "\",\"occurredAt\":\"" + Instant.now() + "\"}";
+                + buildingId + "\"],\"email\":\"" + email + "\",\"devices\":" + devices + ",\"occurredAt\":\""
+                + Instant.now() + "\"}";
         publish(AlertContactMessagingConfiguration.IAM_EXCHANGE,
                 AlertContactMessagingConfiguration.ALERT_CONTACT_CHANGED_ROUTING_KEY, json);
     }

@@ -3,6 +3,8 @@ package com.rumi.notification.integration;
 import com.rumi.notification.application.AlertContactApplicationService;
 import com.rumi.notification.application.ApplyAlertContactCommand;
 import com.rumi.notification.domain.model.AlertDispatch;
+import com.rumi.notification.domain.model.DevicePlatform;
+import com.rumi.notification.domain.model.DispatchChannel;
 import com.rumi.notification.domain.model.DispatchStatus;
 import com.rumi.notification.domain.repository.AlertDispatchRepository;
 import io.cucumber.java.en.Given;
@@ -46,19 +48,46 @@ public class AlertEmailStepDefinitions {
         }
     }
 
+    @Given("the member {string} gets the alerts of the building on {int} devices")
+    public void theMemberGetsTheAlertsOnDevices(String email, int count) {
+        UUID member = UUID.randomUUID();
+        members = Set.of(member);
+        List<ApplyAlertContactCommand.Device> devices = new java.util.ArrayList<>();
+        for (int index = 0; index < count; index++) {
+            devices.add(new ApplyAlertContactCommand.Device("fcm-token-" + UUID.randomUUID(), DevicePlatform.WEB,
+                    Instant.now()));
+        }
+        contacts.apply(new ApplyAlertContactCommand(UUID.randomUUID(), member, List.of(alerts.buildingId()), email,
+                devices, Instant.now()));
+    }
+
+    @Then("each device gets one push and the member gets one email")
+    public void eachDeviceGetsOnePush() throws InterruptedException {
+        List<AlertDispatch> sent = awaitSent(3);
+        assertThat(sent).filteredOn(d -> d.getChannel() == DispatchChannel.PUSH).hasSize(2)
+                .extracting(AlertDispatch::getDeviceId).doesNotHaveDuplicates();
+        assertThat(sent).filteredOn(d -> d.getChannel() == DispatchChannel.EMAIL).hasSize(1);
+    }
+
     @Then("each member gets one alert email")
     public void eachMemberGetsOneEmail() throws InterruptedException {
+        List<AlertDispatch> sent = awaitSent(2);
+        assertThat(sent.stream().map(AlertDispatch::getUserId).collect(Collectors.toSet())).isEqualTo(members);
+    }
+
+    /** Waits until the alert has {@code count} dispatches, all SENT by the scheduled dispatchers. */
+    private List<AlertDispatch> awaitSent(int count) throws InterruptedException {
         long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
         List<AlertDispatch> sent = List.of();
         while (System.nanoTime() < deadline) {
             sent = dispatches.findByAlertId(alerts.alertId());
-            if (sent.size() == 2 && sent.stream().allMatch(d -> d.getStatus() == DispatchStatus.SENT)) {
+            if (sent.size() == count && sent.stream().allMatch(d -> d.getStatus() == DispatchStatus.SENT)) {
                 break;
             }
             Thread.sleep(100);
         }
-        assertThat(sent).hasSize(2).allSatisfy(d -> assertThat(d.getStatus()).isEqualTo(DispatchStatus.SENT));
-        assertThat(sent.stream().map(AlertDispatch::getUserId).collect(Collectors.toSet())).isEqualTo(members);
+        assertThat(sent).hasSize(count).allSatisfy(d -> assertThat(d.getStatus()).isEqualTo(DispatchStatus.SENT));
+        return sent;
     }
 
     @Then("no alert email is planned")

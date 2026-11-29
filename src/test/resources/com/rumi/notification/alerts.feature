@@ -21,6 +21,12 @@ Feature: Alerts backed by PostgreSQL
     And the same risk index is delivered again
     Then each member gets one alert email
 
+  Scenario: A critical alert is pushed once to each device of the members
+    Given the member "luis.quispe@rumi.pe" gets the alerts of the building on 2 devices
+    When Seismic Correlation reports a "CRITICAL" risk index for the building
+    And the same risk index is delivered again
+    Then each device gets one push and the member gets one email
+
   Scenario: A medium alert is not emailed
     Given the members "luis.quispe@rumi.pe" and "ana.torres@rumi.pe" get the alerts of the building
     When Seismic Correlation reports a "MEDIUM" risk index for the building
