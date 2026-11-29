@@ -30,6 +30,26 @@ spring:
         type:
           preferred_instant_jdbc_type: TIMESTAMP
 
+rumi:
+  # Emails (README, "Integración con Amazon SES"). No credentials here: Mailpit needs none and SES takes them
+  # from the default AWS chain (environment, profile or the role of the instance).
+  email:
+    # fake (default: nothing leaves the process), smtp (Mailpit in local) or ses (Amazon SES).
+    provider: ${EMAIL_PROVIDER:fake}
+    # With ses it must be a verified identity (an address or a domain).
+    from: ${EMAIL_FROM:Rumi <no-reply@rumi.local>}
+    smtp:
+      host: ${SMTP_HOST:localhost}
+      port: ${SMTP_PORT:1025}
+      connect-timeout: 3s
+      read-timeout: 5s
+    ses:
+      region: ${AWS_REGION:us-east-1}
+      # Optional: a configuration set to publish bounces and complaints (SNS, CloudWatch).
+      configuration-set: ${SES_CONFIGURATION_SET:}
+      api-call-timeout: 10s
+      api-call-attempt-timeout: 5s
+
 springdoc:
   api-docs:
     path: /v3/api-docs
