@@ -52,16 +52,18 @@ CREATE TABLE alert_contact_versions (
     last_occurred_at timestamp NOT NULL
 );
 
--- One delivery of an alert to one member of the building through one channel (EMAIL today; PUSH comes with T7).
--- UNIQUE (alert_id, user_id, channel) is the idempotency key: an alert never reaches a user twice per channel.
--- No address and no body: the dispatcher reads the address from alert_recipients when it sends.
+-- One delivery of an alert to one member of the building through one channel: EMAIL (one per member) or PUSH (one
+-- per device of the member, device_id). UNIQUE (alert_id, user_id, channel, device_id) is the idempotency key: an
+-- alert never reaches a user twice per channel and device. No address, token or body: the dispatcher reads them from
+-- alert_recipients and alert_devices when it sends.
 -- QA-01 (delivery time) = sent_at - alerts.created_at.
 CREATE TABLE alert_dispatches (
     id                  uuid         PRIMARY KEY,
     alert_id            uuid         NOT NULL REFERENCES alerts (id),
     building_id         uuid         NOT NULL,
     user_id             uuid         NOT NULL,
-    channel             varchar(10)  NOT NULL CHECK (channel IN ('EMAIL')),
+    channel             varchar(10)  NOT NULL CHECK (channel IN ('EMAIL', 'PUSH')),
+    device_id           uuid,
     status              varchar(10)  NOT NULL CHECK (status IN ('PENDING', 'SENT', 'FAILED', 'UNKNOWN', 'SKIPPED')),
     attempts            integer      NOT NULL,
     next_attempt_at     timestamp    NOT NULL,
@@ -69,11 +71,24 @@ CREATE TABLE alert_dispatches (
     last_error          varchar(200),
     created_at          timestamp    NOT NULL,
     sent_at             timestamp,
-    UNIQUE (alert_id, user_id, channel)
+    CHECK ((channel = 'PUSH') = (device_id IS NOT NULL)),
+    UNIQUE NULLS NOT DISTINCT (alert_id, user_id, channel, device_id)
+);
+
+-- Devices that get the push alerts of their user (T7), from the same AlertContactChanged events. The Firebase token
+-- is used only to push alerts and never reaches the logs. updated_at is when IAM last registered the device: it
+-- decides who owns a token that moved between users. A device rejected by FCM (unregistered) is deleted.
+CREATE TABLE alert_devices (
+    id         uuid          PRIMARY KEY,
+    user_id    uuid          NOT NULL,
+    token      varchar(1024) NOT NULL UNIQUE,
+    platform   varchar(10)   NOT NULL CHECK (platform IN ('ANDROID', 'IOS', 'WEB')),
+    updated_at timestamp     NOT NULL
 );
 
 CREATE INDEX alert_recipients_building_id_idx ON alert_recipients (building_id);
-CREATE INDEX alert_dispatches_pending_idx ON alert_dispatches (next_attempt_at) WHERE status = 'PENDING';
+CREATE INDEX alert_devices_user_id_idx ON alert_devices (user_id);
+CREATE INDEX alert_dispatches_pending_idx ON alert_dispatches (channel, next_attempt_at) WHERE status = 'PENDING';
 CREATE INDEX alerts_building_id_created_at_idx ON alerts (building_id, created_at DESC);
 CREATE INDEX alerts_sensor_id_idx ON alerts (sensor_id);
 CREATE INDEX sensor_thresholds_building_id_idx ON sensor_thresholds (building_id);

@@ -37,6 +37,9 @@ public class AlertDispatchJpaEntity implements Persistable<UUID> {
     @Column(name = "channel", nullable = false, length = 10)
     private DispatchChannel channel;
 
+    @Column(name = "device_id")
+    private UUID deviceId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 10)
     private DispatchStatus status;
@@ -67,13 +70,15 @@ public class AlertDispatchJpaEntity implements Persistable<UUID> {
 
     @SuppressWarnings("java:S107")
     AlertDispatchJpaEntity(UUID id, UUID alertId, UUID buildingId, UUID userId, DispatchChannel channel,
-                           DispatchStatus status, int attempts, Instant nextAttemptAt, String providerMessageId,
-                           String lastError, Instant createdAt, Instant sentAt, boolean isNew) {
+                           UUID deviceId, DispatchStatus status, int attempts, Instant nextAttemptAt,
+                           String providerMessageId, String lastError, Instant createdAt, Instant sentAt,
+                           boolean isNew) {
         this.id = id;
         this.alertId = alertId;
         this.buildingId = buildingId;
         this.userId = userId;
         this.channel = channel;
+        this.deviceId = deviceId;
         this.status = status;
         this.attempts = attempts;
         this.nextAttemptAt = nextAttemptAt;
@@ -108,6 +113,10 @@ public class AlertDispatchJpaEntity implements Persistable<UUID> {
 
     public DispatchChannel getChannel() {
         return channel;
+    }
+
+    public UUID getDeviceId() {
+        return deviceId;
     }
 
     public DispatchStatus getStatus() {

@@ -16,11 +16,12 @@ public interface SpringDataAlertDispatchRepository extends JpaRepository<AlertDi
      */
     @Query(value = """
             SELECT * FROM alert_dispatches
-            WHERE status = 'PENDING' AND next_attempt_at <= :now
+            WHERE status = 'PENDING' AND channel = :channel AND next_attempt_at <= :now
             ORDER BY created_at, id
             LIMIT :limit
             FOR UPDATE SKIP LOCKED""", nativeQuery = true)
-    List<AlertDispatchJpaEntity> lockNextDue(@Param("now") Instant now, @Param("limit") int limit);
+    List<AlertDispatchJpaEntity> lockNextDue(@Param("channel") String channel, @Param("now") Instant now,
+                                             @Param("limit") int limit);
 
     List<AlertDispatchJpaEntity> findByAlertIdOrderByUserIdAsc(UUID alertId);
 }

@@ -23,8 +23,8 @@ Raises and stores the alerts of a building:
 
 An alert moves from `OPEN` to `ACKNOWLEDGED` to `RESOLVED`.
 
-New `HIGH` and `CRITICAL` alerts are also **emailed** to the residents and the administrator of the building
-(see "Correos de alerta").
+New `HIGH` and `CRITICAL` alerts are also **pushed** to every device and **emailed** to the residents and the
+administrator of the building (see "Correos de alerta" and "Integración con Firebase Cloud Messaging").
 
 ### Alert wording
 
@@ -152,32 +152,39 @@ Sensor readings follow the same pattern with `evaluateReading(EvaluateReadingCom
 
 Each new `HIGH` or `CRITICAL` alert is emailed once to every member of its building: the residents and the
 administrator (task 2 of EmailSender). `MEDIUM` and `LOW` alerts stay in the app only. **The email is the backup
-channel; the fast channel for QA-01 is push (T7, Firebase Cloud Messaging), which will reuse the same dispatches.**
+channel; the fast channel for QA-01 is push (T7, see "Integración con Firebase Cloud Messaging"), on the same
+dispatches.**
 
 ### Who gets them: `AlertContactChanged` from IAM
 
 rumi-iam-service publishes the contact of a user when a building is added to it (`BuildingRegistered`,
-`ResidentJoinedBuilding`): its email and **all** its buildings. Notification keeps it in `alert_recipients`.
+`ResidentJoinedBuilding`) and when its devices change: its email, its devices and **all** its buildings.
+Notification keeps them in `alert_recipients` and `alert_devices`.
 
 | | |
 |---|---|
 | Exchange | `rumi.iam.events` (topic, durable). **Notification declares it too**, with the same parameters as IAM, so the services start in any order |
 | Queue | `rumi.notification.alert-contact-changed`, bound with `iam.alert-contact.changed` |
-| Dead letters | `rumi.notification.alert-contact-changed.dlq`, **`x-message-ttl` = 7 days** (a message may carry an email) |
+| Dead letters | `rumi.notification.alert-contact-changed.dlq`, **`x-message-ttl` = 7 days** (a message may carry an email and device tokens) |
 | Retries | 3 attempts (1 s, 2 s), then the dead letter queue; a malformed message goes there at once |
 
 ```json
 {"eventId":"…","userId":"…","buildingIds":["7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d"],"email":"ana.torres@rumi.pe",
+ "devices":[{"token":"<Firebase token>","platform":"WEB","updatedAt":"2026-11-28T05:59:00Z"}],
  "occurredAt":"2026-11-28T06:00:00Z"}
 ```
 
-- **Snapshot:** the event replaces every row of the user in `alert_recipients` (one per building). A building no
-  longer listed is deleted; `buildingIds: []` (with `email: null`) deletes every row of the user.
+- **Snapshot:** the event replaces every row of the user in `alert_recipients` (one per building) and in
+  `alert_devices`. A building or a device no longer listed is deleted; `buildingIds: []` (with `email: null`)
+  deletes every row of the user. An event without `devices` (published before T7) leaves the devices as they are.
+- **A token that moved between users** (the phone changed account) goes to the new owner only if its `updatedAt` is
+  not older than the stored one, so a late event of the previous owner cannot take it back.
 - **Idempotent and ordered:** `alert_contact_versions` keeps the `occurredAt` of the last event applied per user.
   An event that is not newer (the same one delivered again, or an older one that arrives late after a retry) is
   discarded. That table holds only the user id, so the order holds even after all the rows of a user are gone.
-- Today IAM publishes it when a user joins a building. When IAM can change an email (with Cognito) or remove a
-  resident from a building (`ResidentLeftBuilding`), it publishes the same event and nothing changes here.
+- Today IAM publishes it when a user joins a building or registers a device (new, moved or with another
+  platform). When IAM can change an email (with Cognito), remove a resident from a building
+  (`ResidentLeftBuilding`) or delete a device at sign-out, it publishes the same event and nothing changes here.
 
 ### How an alert becomes an email
 
@@ -199,8 +206,8 @@ rumi-iam-service publishes the contact of a user when a building is added to it 
    | Still pending 1 h after the alert (`rumi.alerts.email.max-delay`) | `SKIPPED` (expired) | — |
 
    An emergency email that arrives hours late confuses more than it helps; the alert stays in the app.
-4. **Idempotency:** `UNIQUE (alert_id, user_id, channel)`; the provider gets the key `alert:<alert id>:<user id>`
-   (an SES message tag). If the process stops after sending and before the commit, that email can go again (at
+4. **Idempotency:** `UNIQUE (alert_id, user_id, channel, device_id)`; the provider gets the key
+   `alert:<alert id>:<user id>` (an SES message tag). If the process stops after sending and before the commit, that email can go again (at
    least once); if it stops before sending, the row is still `PENDING` and goes out when the service is back.
 
 ### The email
@@ -232,11 +239,14 @@ is **about 7 minutes** for the last one. Two things lower the real rate:
   production, the quota AWS grants to the account (it grows on request). Above it SES answers with throttling,
   which is retried with backoff. Set `batch-size` and `interval` to that quota.
 
-That is why the email is the backup channel. QA-01 is met with push (T7); the email reaches whoever has no app.
+That is why the email is the backup channel. QA-01 is met with push, which has its own dispatcher (500 ms, batches
+of 100, see "Integración con Firebase Cloud Messaging"); the email reaches whoever has no app.
 
 ### QA-01: delivery times
 
-`alert_dispatches` keeps when each dispatch was planned and sent. Delivery time per channel (p50 and p95):
+`alert_dispatches` keeps when each dispatch was planned and sent. Delivery time per channel (p50 and p95). For
+`PUSH`, `sent_at` is when FCM accepted the message, not when the phone showed it (a receipt from the frontend is in
+the backlog):
 
 ```sql
 SELECT d.channel,
@@ -252,14 +262,116 @@ GROUP BY d.channel;
 
 | Measure | How |
 |---|---|
-| Single purpose | `alert_recipients` is read only by the alert dispatcher. No endpoint returns it |
-| Minimization | Only `user_id`, `building_id` and `email`. `alert_dispatches` and `alert_contact_versions` hold no address. An event without buildings has no email |
-| Never in logs | Logs carry the user id and the masked address (`l***@rumi.pe`); `EmailMessage`, `AlertRecipient`, the command and the message mask it in `toString` |
+| Single purpose | `alert_recipients` and `alert_devices` are read only by the alert dispatchers. No endpoint returns them |
+| Minimization | Only `user_id`, `building_id` and `email`; for devices, `user_id`, token, platform and `updated_at`. `alert_dispatches` and `alert_contact_versions` hold no address and no token. An event without buildings has no email and no devices |
+| Never in logs | Logs carry the user id, the masked address (`l***@rumi.pe`) and the last 6 characters of a token (`…ABC123`); every message, command and record masks them in `toString` |
 | 7 days in the dead letter queue | `x-message-ttl` on `rumi.notification.alert-contact-changed.dlq` (IAM deletes its outbox rows after 7 days too) |
-| Deletion | A newer `AlertContactChanged` with fewer buildings deletes their rows. Leaving a building deletes them once `ResidentLeftBuilding` exists (pending) |
+| Deletion | A newer `AlertContactChanged` with fewer buildings or devices deletes their rows; a device FCM rejects is deleted. Leaving a building deletes them once `ResidentLeftBuilding` exists (pending) |
 
 Pending, outside this service: telling users in the privacy policy that their email is used for safety alerts, and
 deciding with legal advice whether alert emails need an opt-out.
+
+## Integración con Firebase Cloud Messaging
+
+Each new `HIGH` or `CRITICAL` alert is pushed once to **every device** of every member of the building (T7). Push is
+the fast channel of QA-01; the email is the backup.
+
+### How it works
+
+- Port `PushGatewayClient` (`domain/service`), adapters in `infrastructure/push`, selected with
+  `rumi.push.provider` (`PUSH_PROVIDER`):
+
+  | Provider | Use | Adapter |
+  |---|---|---|
+  | `fake` | **Default**, also when `PUSH_PROVIDER` is empty. Nothing leaves the process; the log says the push was "sent", with its key and the last characters of the token | `FakePushGatewayClient` |
+  | `fcm` | **FCM HTTP v1**: `POST https://fcm.googleapis.com/v1/projects/<project>/messages:send`, one request per device. The legacy API is never used | `FcmPushGatewayClient` |
+
+- The OAuth 2.0 access token comes from the service account with `google-auth-library` (scope
+  `firebase.messaging`), which caches and refreshes it. There is no Firebase Admin SDK (it would bring Firestore,
+  Storage and gRPC). Timeouts: 3 s to connect, 5 s for the answer.
+- Devices come from IAM in `AlertContactChanged` (`alert_devices`, see "Correos de alerta").
+- `AlertDispatchPlanner` stores one `PUSH` dispatch **per device** (`alert_dispatches.device_id`) in the transaction
+  that raises the alert. A dispatcher of its own (`rumi.alerts.dispatch.push.*`: every 500 ms, batches of 100) sends
+  them apart from the emails, on a second scheduler thread: thousands of emails waiting never delay a push.
+- The message: title `Rumi · Alerta CRÍTICA` (`ALTA` for `HIGH`); body: the title of the alert + "Siga el plan de su
+  edificio y las indicaciones de las autoridades. Rumi complementa al SASPe."; data `alertId`, `buildingId`,
+  `severity`, `type` and `link`. High priority for Android and APNs; for web push `Urgency: high`, `TTL` (the time
+  left until the alert expires, so it never arrives more than 1 h late) and `fcm_options.link` to the alert. **FCM
+  only accepts HTTPS links for web push**: with `http://localhost` the link travels only in `data`.
+- Outcomes:
+
+  | FCM answer | Status | Device |
+  |---|---|---|
+  | 200 | `SENT` (`provider_message_id` = message name) | — |
+  | `UNREGISTERED` (404), `SENDER_ID_MISMATCH` (403), `INVALID_ARGUMENT` about the registration token | `FAILED` | **forgotten** (deleted from `alert_devices`) |
+  | Other `INVALID_ARGUMENT`, `THIRD_PARTY_AUTH_ERROR`, `PERMISSION_DENIED` | `FAILED` | kept |
+  | `QUOTA_EXCEEDED` (429), `UNAVAILABLE` (503), `INTERNAL` (500), expired access token, no connection | `PENDING`: 2 s, 4 s… up to 1 min, at least the `Retry-After` of FCM; 5 attempts | kept |
+  | Timeout after sending | `UNKNOWN`, not retried (FCM has no idempotency key) | kept |
+
+  Only the HTTP status and the error code are logged and stored; never the token nor the message of FCM.
+
+### How to turn it on
+
+| Variable | Default | Effect |
+|---|---|---|
+| `PUSH_PROVIDER` | `fake` | `fake` or `fcm` |
+| `FIREBASE_PROJECT_ID` | empty | Firebase project (required with `fcm`) |
+| `FIREBASE_CREDENTIALS_PATH` | empty | Path **inside the container** of the service account file (required with `fcm`) |
+| `FCM_VALIDATE_ONLY` | `false` | `true`: FCM checks every message and delivers none (dry run) |
+| `ALERT_PUSH_MIN_SEVERITY` / `ALERT_PUSH_MAX_DELAY` | `HIGH` / `PT1H` | Which alerts are pushed, and when a pending push expires |
+| `ALERT_PUSH_DISPATCH_INTERVAL` / `ALERT_PUSH_DISPATCH_BATCH_SIZE` | `PT0.5S` / `100` | Pace of the push dispatcher |
+
+**The service account file never goes in a repository nor in an image.** In Docker Compose (`rumi-backend/deploy`),
+`FIREBASE_CREDENTIALS_PATH` in `deploy/.env` is the path of the file **on the host**; Compose mounts it read only at
+`/run/secrets/firebase-service-account.json` and passes that path to the service, with `PUSH_PROVIDER=fcm`. Without
+the variable, Compose mounts an empty placeholder and Notification starts with the fake. With `fcm`, the service
+**does not start** if the project id is missing or the file does not exist, is empty, cannot be read or is not a
+service account; the error names the path and the problem, never the content. On Linux (the EC2 of the demo) the
+file must be readable by the `rumi` user of the container, for example `chmod 444`.
+
+### Push in the browser (frontend)
+
+The frontend (another repository) registers each browser with Firebase and sends its token to IAM. Only public
+values are involved; none is written here, only where they go:
+
+- `firebaseConfig` of the web app (`apiKey`, `authDomain`, `projectId`, `messagingSenderId`, `appId`, from the
+  Firebase console, "Project settings > General > Your apps"): in the Angular `environment.ts`.
+- `firebase-messaging-sw.js` (the service worker that shows the notification when the app is closed): in `public/`
+  of the frontend, served from the root of the site.
+- The **public VAPID key** ("Project settings > Cloud Messaging > Web Push certificates"): in
+  `getToken(messaging, { vapidKey })`.
+- The token that `getToken` returns: `POST /api/v1/device-tokens` with `{"token", "platform": "WEB"}` (through the
+  gateway, signed in). Calling it on every start is fine: a known device publishes nothing new.
+- The notification opens `data.link` (or `fcm_options.link` when the site is HTTPS).
+
+### How to test it
+
+- Unit tests (no network, no credentials): `FcmPushGatewayClientTest` (the request against a local stub of FCM,
+  each error, `Retry-After`, timeouts), `PushConfigurationTest` (fake by default and with an empty provider; `fcm`
+  refuses to start with a missing, empty or invalid file, using service accounts generated with throwaway keys),
+  `AlertPushDispatchTest`, `SpanishAlertPushComposerTest`.
+- `AlertEmailIntegrationTest` (RabbitMQ, PostgreSQL, GreenMail): a CRITICAL alert pushes once to the device of the
+  resident (fake provider) and emails each member; a redelivery sends nothing more.
+- With Docker Compose and the fake: `rumi-backend/deploy/scripts/e2e-push-alert.sh`.
+- Against the real project, without delivering anything: `FcmValidateOnlyCheck` sends one message with
+  `validate_only: true` to a made-up token and prints only the HTTP status and the error code. The credentials work
+  when FCM answers about the token (`400 INVALID_ARGUMENT` or `404 UNREGISTERED`), not about the caller (401, 403):
+
+  ```sh
+  FCM_CHECK_CREDENTIALS_PATH=<file outside the repo> FCM_CHECK_PROJECT_ID=<project> \
+    ./mvnw -q test -Dtest=FcmValidateOnlyCheck -Dsurefire.failIfNoSpecifiedTests=false
+  ```
+
+### Limits
+
+- `sent_at` measures until FCM accepts the message; a receipt from the frontend (to measure until the screen) is
+  pending.
+- A token FCM rejects is deleted here, but IAM keeps it and sends it again in its next `AlertContactChanged`
+  (pending: Notification publishes `DeviceTokenRejected` and IAM deletes it). There is no endpoint to delete a
+  device at sign-out yet.
+- FCM HTTP v1 has no batch endpoint and no idempotency key: one request per device, and an `UNKNOWN` push is not
+  retried.
+- iOS and Android apps do not exist yet; their blocks in the message are ready for them.
 
 ## Integración con Amazon SES
 
@@ -353,6 +465,29 @@ CREATE INDEX alert_recipients_building_id_idx ON alert_recipients (building_id);
 CREATE INDEX alert_dispatches_pending_idx ON alert_dispatches (next_attempt_at) WHERE status = 'PENDING';
 ```
 
+Also for T7 (push), on a database created before it:
+
+```sql
+CREATE TABLE alert_devices (
+    id         uuid          PRIMARY KEY,
+    user_id    uuid          NOT NULL,
+    token      varchar(1024) NOT NULL UNIQUE,
+    platform   varchar(10)   NOT NULL CHECK (platform IN ('ANDROID', 'IOS', 'WEB')),
+    updated_at timestamp     NOT NULL
+);
+CREATE INDEX alert_devices_user_id_idx ON alert_devices (user_id);
+ALTER TABLE alert_dispatches ADD COLUMN device_id uuid;
+ALTER TABLE alert_dispatches DROP CONSTRAINT alert_dispatches_channel_check;
+ALTER TABLE alert_dispatches ADD CONSTRAINT alert_dispatches_channel_check CHECK (channel IN ('EMAIL', 'PUSH'));
+ALTER TABLE alert_dispatches ADD CHECK ((channel = 'PUSH') = (device_id IS NOT NULL));
+ALTER TABLE alert_dispatches DROP CONSTRAINT alert_dispatches_alert_id_user_id_channel_key;
+ALTER TABLE alert_dispatches ADD UNIQUE NULLS NOT DISTINCT (alert_id, user_id, channel, device_id);
+DROP INDEX alert_dispatches_pending_idx;
+CREATE INDEX alert_dispatches_pending_idx ON alert_dispatches (channel, next_attempt_at) WHERE status = 'PENDING';
+```
+
+The devices registered before T7 reach Notification with the IAM backfill (its README, same section).
+
 Existing users get their contact from IAM with the backfill of the IAM README ("Databases created before this
 change").
 
@@ -436,10 +571,13 @@ com.rumi.notification
 ├── domain
 │   ├── model                    Alert, SensorThreshold, AlertRecipient, AlertDispatch and their enums
 │   ├── repository               repository ports
-│   └── service                  EmailSender port, EmailMessage, EmailSendException, AlertEmailComposer
+│   └── service                  EmailSender and PushGatewayClient ports, their messages and exceptions,
+│                                AlertEmailComposer, AlertPushComposer
 └── infrastructure
     ├── config                   Clock
-    ├── email                    fake, SMTP and SES adapters, templates, alert email configuration, scheduler
+    ├── dispatch                 alert dispatch configuration (rumi.alerts.*), email and push schedulers
+    ├── email                    fake, SMTP and SES adapters, email templates and composer
+    ├── push                     fake and FCM HTTP v1 adapters, service account access tokens, push composer
     ├── messaging                RabbitMQ: risk event listener, AlertContactChanged listener, queues
     ├── persistence              JPA entities and repository adapters
     ├── seed                     sample data of the dev profile

@@ -1,6 +1,7 @@
 package com.rumi.notification.infrastructure.persistence;
 
 import com.rumi.notification.domain.model.AlertDispatch;
+import com.rumi.notification.domain.model.DispatchChannel;
 import com.rumi.notification.domain.repository.AlertDispatchRepository;
 import org.springframework.stereotype.Repository;
 
@@ -23,8 +24,8 @@ public class JpaAlertDispatchRepository implements AlertDispatchRepository {
     }
 
     @Override
-    public List<AlertDispatch> lockNextDue(Instant now, int limit) {
-        return springDataRepository.lockNextDue(now, limit).stream().map(this::toDomain).toList();
+    public List<AlertDispatch> lockNextDue(DispatchChannel channel, Instant now, int limit) {
+        return springDataRepository.lockNextDue(channel.name(), now, limit).stream().map(this::toDomain).toList();
     }
 
     @Override
@@ -39,14 +40,16 @@ public class JpaAlertDispatchRepository implements AlertDispatchRepository {
 
     private AlertDispatchJpaEntity toEntity(AlertDispatch dispatch, boolean isNew) {
         return new AlertDispatchJpaEntity(dispatch.getId(), dispatch.getAlertId(), dispatch.getBuildingId(),
-                dispatch.getUserId(), dispatch.getChannel(), dispatch.getStatus(), dispatch.getAttempts(),
+                dispatch.getUserId(), dispatch.getChannel(), dispatch.getDeviceId(), dispatch.getStatus(),
+                dispatch.getAttempts(),
                 dispatch.getNextAttemptAt(), dispatch.getProviderMessageId(), dispatch.getLastError(),
                 dispatch.getCreatedAt(), dispatch.getSentAt(), isNew);
     }
 
     private AlertDispatch toDomain(AlertDispatchJpaEntity entity) {
         return new AlertDispatch(entity.getId(), entity.getAlertId(), entity.getBuildingId(), entity.getUserId(),
-                entity.getChannel(), entity.getStatus(), entity.getAttempts(), entity.getNextAttemptAt(),
+                entity.getChannel(), entity.getDeviceId(), entity.getStatus(), entity.getAttempts(),
+                entity.getNextAttemptAt(),
                 entity.getProviderMessageId(), entity.getLastError(), entity.getCreatedAt(), entity.getSentAt());
     }
 }

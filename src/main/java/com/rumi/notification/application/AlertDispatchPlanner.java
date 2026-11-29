@@ -1,32 +1,43 @@
 package com.rumi.notification.application;
 
 import com.rumi.notification.domain.model.Alert;
+import com.rumi.notification.domain.model.AlertDevice;
 import com.rumi.notification.domain.model.AlertDispatch;
-import com.rumi.notification.domain.model.DispatchChannel;
+import com.rumi.notification.domain.model.AlertRecipient;
+import com.rumi.notification.domain.repository.AlertDeviceRepository;
 import com.rumi.notification.domain.repository.AlertDispatchRepository;
 import com.rumi.notification.domain.repository.AlertRecipientRepository;
 
 import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * Creates the email dispatches of a new alert: one PENDING dispatch per member of the building (residents and
- * administrator), if the severity is emailed. It runs in the transaction that raises the alert, so either both are
- * stored or neither is; the recipients are the members at that moment.
+ * Creates the dispatches of a new alert for every member of the building (residents and administrator): one email
+ * per member and one push per device of the member, each if its channel covers the severity. It runs in the
+ * transaction that raises the alert, so either both are stored or neither is; the members and their devices are the
+ * ones of that moment.
  */
 public class AlertDispatchPlanner {
 
     private final AlertRecipientRepository recipients;
+    private final AlertDeviceRepository devices;
     private final AlertDispatchRepository dispatches;
-    private final AlertEmailPolicy policy;
+    private final AlertChannelPolicy emailPolicy;
+    private final AlertChannelPolicy pushPolicy;
     private final Clock clock;
 
-    public AlertDispatchPlanner(AlertRecipientRepository recipients, AlertDispatchRepository dispatches,
-                                AlertEmailPolicy policy, Clock clock) {
+    @SuppressWarnings("java:S107")
+    public AlertDispatchPlanner(AlertRecipientRepository recipients, AlertDeviceRepository devices,
+                                AlertDispatchRepository dispatches, AlertChannelPolicy emailPolicy,
+                                AlertChannelPolicy pushPolicy, Clock clock) {
         this.recipients = recipients;
+        this.devices = devices;
         this.dispatches = dispatches;
-        this.policy = policy;
+        this.emailPolicy = emailPolicy;
+        this.pushPolicy = pushPolicy;
         this.clock = clock;
     }
 
@@ -34,13 +45,24 @@ public class AlertDispatchPlanner {
      * @return the number of dispatches created
      */
     public int plan(Alert alert) {
-        if (!policy.emails(alert.getSeverity())) {
+        boolean email = emailPolicy.covers(alert.getSeverity());
+        boolean push = pushPolicy.covers(alert.getSeverity());
+        if (!email && !push) {
             return 0;
         }
-        List<AlertDispatch> planned = recipients.findByBuildingId(alert.getBuildingId()).stream()
-                .map(recipient -> AlertDispatch.pending(
-                        UUID.randomUUID(), alert, recipient.userId(), DispatchChannel.EMAIL, clock.instant()))
-                .toList();
+        Instant now = clock.instant();
+        List<AlertDispatch> planned = new ArrayList<>();
+        for (AlertRecipient recipient : recipients.findByBuildingId(alert.getBuildingId())) {
+            if (push) {
+                for (AlertDevice device : devices.findByUserId(recipient.userId())) {
+                    planned.add(AlertDispatch.pendingPush(UUID.randomUUID(), alert, recipient.userId(), device.id(),
+                            now));
+                }
+            }
+            if (email) {
+                planned.add(AlertDispatch.pendingEmail(UUID.randomUUID(), alert, recipient.userId(), now));
+            }
+        }
         dispatches.addAll(planned);
         return planned.size();
     }
