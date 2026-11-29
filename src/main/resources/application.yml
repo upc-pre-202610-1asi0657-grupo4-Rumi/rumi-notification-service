@@ -49,6 +49,18 @@ rumi:
       configuration-set: ${SES_CONFIGURATION_SET:}
       api-call-timeout: 10s
       api-call-attempt-timeout: 5s
+  # Push notifications (README, "Integración con Firebase Cloud Messaging"). No credentials here: the service
+  # account file is mounted read only and only its path inside the container is passed.
+  push:
+    # fake (default, also when empty: nothing leaves the process) or fcm (FCM HTTP v1; the legacy API is not used).
+    provider: ${PUSH_PROVIDER:fake}
+    fcm:
+      project-id: ${FIREBASE_PROJECT_ID:}
+      credentials-path: ${FIREBASE_CREDENTIALS_PATH:}
+      connect-timeout: 3s
+      read-timeout: 5s
+      # true: FCM checks every message without delivering it (a dry run).
+      validate-only: ${FCM_VALIDATE_ONLY:false}
   # Alert emails (README, "Correos de alerta"): one email per member of the building for each new alert of
   # min-severity or more, sent by a dispatcher that reads alert_dispatches.
   alerts:
