@@ -31,7 +31,7 @@ public class JpaAlertRecipientRepository implements AlertRecipientRepository {
         recipients.deleteByUserId(userId);
         recipients.saveAll(current.stream()
                 .map(recipient -> new AlertRecipientJpaEntity(
-                        recipient.userId(), recipient.buildingId(), recipient.email()))
+                        recipient.userId(), recipient.buildingId(), recipient.email(), recipient.phone()))
                 .toList());
         AlertContactVersionJpaEntity version = versions.findById(userId)
                 .orElseGet(() -> new AlertContactVersionJpaEntity(userId, eventId, occurredAt));
@@ -50,6 +50,6 @@ public class JpaAlertRecipientRepository implements AlertRecipientRepository {
     }
 
     private AlertRecipient toDomain(AlertRecipientJpaEntity entity) {
-        return new AlertRecipient(entity.getUserId(), entity.getBuildingId(), entity.getEmail());
+        return new AlertRecipient(entity.getUserId(), entity.getBuildingId(), entity.getEmail(), entity.getPhone());
     }
 }

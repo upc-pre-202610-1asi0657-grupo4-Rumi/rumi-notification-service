@@ -42,7 +42,8 @@ public class AlertContactApplicationService {
         }
         List<AlertRecipient> current = command.buildingIds().stream()
                 .distinct()
-                .map(buildingId -> new AlertRecipient(command.userId(), buildingId, command.email()))
+                .map(buildingId -> new AlertRecipient(command.userId(), buildingId, command.email(),
+                        command.phone()))
                 .toList();
         recipients.replaceForUser(command.userId(), current, command.eventId(), command.occurredAt());
         if (command.buildingIds().isEmpty()) {

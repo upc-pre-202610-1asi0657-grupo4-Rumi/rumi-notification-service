@@ -34,13 +34,15 @@ CREATE TABLE sensor_thresholds (
     CHECK (warning_value < critical_value)
 );
 
--- Who gets the alert emails of each building (residents and administrator), from the AlertContactChanged events
--- of rumi-iam-service. Only the user, the building and the email (Ley 29733): the email is used only to send
--- alerts, it never reaches the logs, and the rows go away when IAM reports that the user left the building.
+-- Who gets the alerts of each building (residents and administrator), from the AlertContactChanged events of
+-- rumi-iam-service. Only the user, the building, the email and the alert phone (Ley 29733): they are used only to
+-- send alerts, they never reach the logs whole, and the rows go away when IAM reports that the user left the
+-- building. phone (SMS of CRITICAL alerts) is set only while the user consents; null otherwise.
 CREATE TABLE alert_recipients (
     user_id     uuid         NOT NULL,
     building_id uuid         NOT NULL,
     email       varchar(254) NOT NULL,
+    phone       varchar(12)  CHECK (phone ~ '^\+519[0-9]{8}$'),
     PRIMARY KEY (user_id, building_id)
 );
 

@@ -42,7 +42,7 @@ public class AlertContactChangedSubscriber {
         AlertContactChangedMessage event = read(message);
         try {
             boolean applied = contactService.apply(new ApplyAlertContactCommand(event.eventId(), event.userId(),
-                    event.buildingIds(), event.email(), devices(event), event.occurredAt()));
+                    event.buildingIds(), event.email(), event.phone(), devices(event), event.occurredAt()));
             if (applied) {
                 LOGGER.info("Alert contact of user {} now covers {} building(s) (event {})",
                         event.userId(), event.buildingIds().size(), event.eventId());

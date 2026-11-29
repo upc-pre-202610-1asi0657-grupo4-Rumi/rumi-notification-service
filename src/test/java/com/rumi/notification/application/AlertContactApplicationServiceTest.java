@@ -35,6 +35,27 @@ class AlertContactApplicationServiceTest {
     }
 
     @Test
+    void keepsTheAlertPhoneWhileTheUserConsentsAndDeletesItWhenAnEventComesWithout() {
+        service.apply(new ApplyAlertContactCommand(UUID.randomUUID(), USER_ID, List.of(BUILDING_A), "luis@rumi.pe",
+                "+51987654321", null, T1));
+        assertThat(recipients.find(USER_ID, BUILDING_A)).hasValueSatisfying(recipient ->
+                assertThat(recipient.phone()).isEqualTo("+51987654321"));
+
+        service.apply(contact(List.of(BUILDING_A), "luis@rumi.pe", T2));
+
+        assertThat(recipients.find(USER_ID, BUILDING_A)).hasValueSatisfying(recipient ->
+                assertThat(recipient.hasPhone()).isFalse());
+    }
+
+    @Test
+    void anInvalidPhoneIsRejected() {
+        ApplyAlertContactCommand withAnInvalidPhone = new ApplyAlertContactCommand(UUID.randomUUID(), USER_ID,
+                List.of(BUILDING_A), "luis@rumi.pe", "987654321", null, T1);
+
+        assertThatThrownBy(() -> service.apply(withAnInvalidPhone)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void theSameEventDeliveredAgainIsDiscarded() {
         ApplyAlertContactCommand event = contact(List.of(BUILDING_A), "luis@rumi.pe", T1);
         service.apply(event);
@@ -116,7 +137,7 @@ class AlertContactApplicationServiceTest {
     void withoutBuildingsTheDevicesAreDeletedToo() {
         service.apply(withDevices(USER_ID, List.of(device("token-phone", T1)), T1));
 
-        service.apply(new ApplyAlertContactCommand(UUID.randomUUID(), USER_ID, List.of(), null, null, T2));
+        service.apply(new ApplyAlertContactCommand(UUID.randomUUID(), USER_ID, List.of(), null, null, null, T2));
 
         assertThat(devices.devices).isEmpty();
     }
@@ -144,13 +165,13 @@ class AlertContactApplicationServiceTest {
     }
 
     private static ApplyAlertContactCommand contact(List<UUID> buildings, String email, Instant occurredAt) {
-        return new ApplyAlertContactCommand(UUID.randomUUID(), USER_ID, buildings, email, null, occurredAt);
+        return new ApplyAlertContactCommand(UUID.randomUUID(), USER_ID, buildings, email, null, null, occurredAt);
     }
 
     private static ApplyAlertContactCommand withDevices(UUID userId, List<ApplyAlertContactCommand.Device> devices,
                                                         Instant occurredAt) {
-        return new ApplyAlertContactCommand(UUID.randomUUID(), userId, List.of(BUILDING_A), "luis@rumi.pe", devices,
-                occurredAt);
+        return new ApplyAlertContactCommand(UUID.randomUUID(), userId, List.of(BUILDING_A), "luis@rumi.pe", null,
+                devices, occurredAt);
     }
 
     private static ApplyAlertContactCommand.Device device(String token, Instant updatedAt) {

@@ -119,6 +119,20 @@ class AlertContactChangedSubscriberIntegrationTest {
     }
 
     @Test
+    void keepsTheAlertPhoneOfTheUserWithoutLoggingIt(CapturedOutput output) {
+        UUID userId = UUID.randomUUID();
+        String phone = "+51987654321";
+        publish("{\"eventId\":\"" + UUID.randomUUID() + "\",\"userId\":\"" + userId + "\",\"buildingIds\":[\""
+                + BUILDING_A + "\"],\"email\":\"" + EMAIL + "\",\"phone\":\"" + phone
+                + "\",\"devices\":[],\"occurredAt\":\"2026-11-29T06:00:00Z\"}");
+
+        awaitUntil(() -> recipientsOf(userId) == 1);
+        assertThat(jdbcTemplate.queryForObject("SELECT phone FROM alert_recipients WHERE user_id = ?", String.class,
+                userId)).isEqualTo(phone);
+        assertThat(output.getAll()).as("the phone never reaches the log").doesNotContain(phone);
+    }
+
+    @Test
     void aLaterEventWithoutBuildingsDeletesTheRecipients() {
         UUID userId = UUID.randomUUID();
         publish(event(UUID.randomUUID(), userId, "[\"" + BUILDING_A + "\"]", "\"" + EMAIL + "\"",

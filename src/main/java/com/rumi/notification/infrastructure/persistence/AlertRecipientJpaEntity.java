@@ -11,7 +11,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * One row of alert_recipients: only the user, the building and the email (Ley 29733, minimization).
+ * One row of alert_recipients: only the user, the building, the email and the alert phone (Ley 29733, minimization).
  */
 @Entity
 @Table(name = "alert_recipients")
@@ -29,13 +29,17 @@ public class AlertRecipientJpaEntity {
     @Column(name = "email", nullable = false, length = 254)
     private String email;
 
+    @Column(name = "phone", length = 12)
+    private String phone;
+
     protected AlertRecipientJpaEntity() {
     }
 
-    public AlertRecipientJpaEntity(UUID userId, UUID buildingId, String email) {
+    public AlertRecipientJpaEntity(UUID userId, UUID buildingId, String email, String phone) {
         this.userId = userId;
         this.buildingId = buildingId;
         this.email = email;
+        this.phone = phone;
     }
 
     public UUID getUserId() {
@@ -48,6 +52,10 @@ public class AlertRecipientJpaEntity {
 
     public String getEmail() {
         return email;
+    }
+
+    public String getPhone() {
+        return phone;
     }
 
     /** Primary key (user_id, building_id). */
