@@ -57,8 +57,17 @@ rumi:
   # SMS of the CRITICAL alerts (README, "Integración con AWS End User Messaging SMS"). No credentials here: the
   # aws adapter takes them from the default AWS chain (environment, profile or the role of the instance).
   sms:
-    # fake (default, also when empty: nothing leaves the process).
+    # fake (default, also when empty: nothing leaves the process) or aws (AWS End User Messaging SMS, API
+    # pinpoint-sms-voice-v2; needs the paid plan of AWS and production access to send to unverified numbers).
     provider: ${SMS_PROVIDER:fake}
+    aws:
+      region: ${AWS_REGION:us-east-1}
+      # Optional maximum price per SMS in USD (for example 0.05000); a pricier route is not used.
+      max-price: ${SMS_MAX_PRICE:}
+      connect-timeout: 3s
+      # Past it the SMS is UNKNOWN and never retried: SendTextMessage has no idempotency key.
+      api-call-attempt-timeout: 5s
+      api-call-timeout: 10s
   # Push notifications (README, "Integración con Firebase Cloud Messaging"). No credentials here: the service
   # account file is mounted read only and only its path inside the container is passed.
   push:

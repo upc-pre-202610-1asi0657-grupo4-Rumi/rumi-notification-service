@@ -19,6 +19,12 @@ class SmsConfigurationTest {
     }
 
     @Test
+    void awsStartsWithoutCallingAwsOrNeedingCredentialsYet() {
+        context.withPropertyValues("rumi.sms.provider=aws", "rumi.sms.aws.region=us-east-1")
+                .run(started -> assertThat(started.getBean(SmsSender.class)).isInstanceOf(AwsSmsSender.class));
+    }
+
+    @Test
     void anUnknownProviderDoesNotStart() {
         context.withPropertyValues("rumi.sms.provider=fortuna")
                 .run(started -> assertThat(started).getFailure().rootCause()
