@@ -12,6 +12,7 @@ import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFacto
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.retry.RejectAndDontRequeueRecoverer;
 import org.springframework.boot.autoconfigure.amqp.SimpleRabbitListenerContainerFactoryConfigurer;
+import org.springframework.boot.autoconfigure.amqp.RabbitTemplateCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -83,5 +84,15 @@ public class NotificationEventsConfiguration {
                 .recoverer(new RejectAndDontRequeueRecoverer())
                 .build());
         return factory;
+    }
+
+    /**
+     * The outbox relay publishes on its own connection: while the broker is down, the listeners retrying to connect
+     * never hold it up, so a failed attempt is recorded and backed off at once (and a publisher never blocks the
+     * consumers).
+     */
+    @Bean
+    public RabbitTemplateCustomizer publisherConnection() {
+        return template -> template.setUsePublisherConnection(true);
     }
 }
