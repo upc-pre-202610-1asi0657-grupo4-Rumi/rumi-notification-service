@@ -75,7 +75,7 @@
                         }
                     },
                     "404": {
-                        "description": "The sensor has no threshold",
+                        "description": "The sensor has no threshold, or its threshold belongs to a building that is not in the token",
                         "content": {
                             "application/problem+json": {
                                 "schema": {
@@ -207,7 +207,7 @@
                         }
                     },
                     "400": {
-                        "description": "A field is missing or not positive, the warning value is not lower than the critical value, the sensor belongs to another building, or sensorId is not a valid UUID",
+                        "description": "A field is missing or not positive, the warning value is not lower than the critical value, or sensorId is not a valid UUID",
                         "content": {
                             "application/problem+json": {
                                 "schema": {
@@ -544,7 +544,7 @@
                         }
                     },
                     "404": {
-                        "description": "No alert has that identifier",
+                        "description": "No alert has that identifier, or it belongs to a building that is not in the token",
                         "content": {
                             "application/problem+json": {
                                 "schema": {
@@ -702,7 +702,7 @@
                         }
                     },
                     "404": {
-                        "description": "No alert has that identifier",
+                        "description": "No alert has that identifier, or it belongs to a building that is not in the token",
                         "content": {
                             "application/problem+json": {
                                 "schema": {
@@ -1135,7 +1135,7 @@
                         }
                     },
                     "404": {
-                        "description": "No alert has that identifier",
+                        "description": "No alert has that identifier, or it belongs to a building that is not in the token",
                         "content": {
                             "application/problem+json": {
                                 "schema": {

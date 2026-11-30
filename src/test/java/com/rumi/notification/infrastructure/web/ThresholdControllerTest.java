@@ -153,11 +153,12 @@ class ThresholdControllerTest {
     }
 
     @Test
-    void anAdministratorOfAnotherBuildingCannotGetTheThresholdOfItsSensor() throws Exception {
+    void theThresholdOfASensorOfAnotherBuildingIsNotFound() throws Exception {
         when(alertService.getThreshold(SENSOR_ID)).thenReturn(AlertFixtures.threshold());
 
+        // T11: 404, the same answer as a sensor without threshold (403 told that it existed).
         mockMvc.perform(get("/api/v1/thresholds/{sensorId}", SENSOR_ID).with(administratorOf(OTHER_BUILDING_ID)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());
     }
 
     @Test

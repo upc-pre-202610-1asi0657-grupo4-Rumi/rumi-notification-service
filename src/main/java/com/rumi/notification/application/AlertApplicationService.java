@@ -138,8 +138,8 @@ public class AlertApplicationService {
         }
         SensorThreshold threshold = existing.get();
         if (!threshold.belongsTo(buildingId)) {
-            throw new IllegalArgumentException(
-                    "Sensor " + sensorId + " belongs to building " + threshold.getBuildingId());
+            // The sensor has a threshold in another building: "not found" for this one, without naming the other.
+            throw new ThresholdNotFoundException(sensorId);
         }
         threshold.changeLimits(warningValue, criticalValue, now());
         return thresholdRepository.save(threshold);

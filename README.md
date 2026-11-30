@@ -61,8 +61,8 @@ Risk trend alerts (US27) and push delivery are planned for later sprints.
 Implemented functional endpoints: 7.
 
 Errors follow RFC 7807 (`application/problem+json`): `400` invalid input, `401` no user identity from the
-gateway, `403` the building is not in the token or the action is for its administrator, `404` unknown alert
-or threshold, `409` the alert is not in a state that allows the change.
+gateway, `403` the building of the request is not in the token or the action is for its administrator, `404` unknown
+alert or threshold, or one of another building, `409` the alert is not in a state that allows the change.
 
 Only with the `dev` profile, two more endpoints raise alerts by hand while the messaging listeners are
 not running. They are not counted as functional endpoints:
@@ -83,11 +83,15 @@ role, as defense in depth:
 - A request without `X-User-Id` or `X-Role` did not go through the gateway and gets `401`.
 - Only `ADMINISTRATOR` and `RESIDENT` reach a building, and only the buildings of their token (`403`
   otherwise). Any other role gets `403`; platform roles do not exist yet.
+- An alert or a threshold found by its id (`/alerts/{alertId}`, `/thresholds/{sensorId}`) whose building is not in
+  the token answers `404`, as if it did not exist (T11; it used to be `403`, which told that it existed). Configuring
+  the threshold of a sensor that already has one in another building is `404` too (it used to be `400` naming that
+  building).
 - Acknowledging or resolving an alert and managing thresholds are for the `ADMINISTRATOR` of the building;
   a `RESIDENT` gets `403`.
 
-The `buildingIds` claim comes from IAM. Linking users to their buildings in IAM is still pending: until it
-is done, the tokens carry an empty list and every building request through the gateway gets `403`.
+The `buildingIds` claim comes from IAM (`user_building_ids`, filled from the events of Building); after registering a
+building or joining one, the frontend reissues the token (`POST /api/v1/users/me/token`).
 
 To call the service directly (Swagger UI, Postman), send the three headers yourself, for example
 `X-User-Id: c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f`, `X-Role: ADMINISTRATOR` and

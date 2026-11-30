@@ -292,9 +292,10 @@ class AlertApplicationServiceTest {
         service.configureThreshold(SENSOR_ID, BUILDING_ID, 0.05, 0.10);
         UUID otherBuilding = UUID.randomUUID();
 
+        // T11: "not found" for the other building, and the answer never names the building of the sensor.
         assertThatThrownBy(() -> service.configureThreshold(SENSOR_ID, otherBuilding, 0.05, 0.10))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Sensor " + SENSOR_ID + " belongs to building " + BUILDING_ID);
+                .isInstanceOf(ThresholdNotFoundException.class)
+                .hasMessageNotContaining(BUILDING_ID.toString());
     }
 
     @Test
