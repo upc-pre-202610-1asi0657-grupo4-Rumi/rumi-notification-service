@@ -94,3 +94,40 @@ CREATE INDEX alert_dispatches_pending_idx ON alert_dispatches (channel, next_att
 CREATE INDEX alerts_building_id_created_at_idx ON alerts (building_id, created_at DESC);
 CREATE INDEX alerts_sensor_id_idx ON alerts (sensor_id);
 CREATE INDEX sensor_thresholds_building_id_idx ON sensor_thresholds (building_id);
+
+-- Transactional outbox (T10b, same pattern as rumi-iam-service). AlertAcknowledged and AlertResolved are written in
+-- the same transaction as the change of the alert and published later by the relay to rumi.notification.events.
+-- Only ids and times in the payloads. Published and failed rows are deleted after 7 days.
+CREATE TABLE outbox_events (
+    id              uuid          PRIMARY KEY,
+    event_id        uuid          NOT NULL UNIQUE,
+    aggregate_id    uuid          NOT NULL,
+    event_type      varchar(100)  NOT NULL,
+    payload         jsonb         NOT NULL,
+    occurred_at     timestamp     NOT NULL,
+    published_at    timestamp,
+    attempts        integer       NOT NULL DEFAULT 0,
+    last_error      varchar(1000),
+    next_attempt_at timestamp     NOT NULL,
+    failed_at       timestamp
+);
+CREATE INDEX outbox_events_pending_idx ON outbox_events (next_attempt_at)
+    WHERE published_at IS NULL AND failed_at IS NULL;
+CREATE INDEX outbox_events_published_at_idx ON outbox_events (published_at)
+    WHERE published_at IS NOT NULL;
+CREATE INDEX outbox_events_failed_at_idx ON outbox_events (failed_at)
+    WHERE failed_at IS NOT NULL;
+
+-- The latest earthquake reported by the IGP (T10b), from SeismicEventReported of Seismic, for the platform SMS template
+-- LATEST_EARTHQUAKE (T10e). One row at most (id = 1). reported_at is when Seismic stored or revised the report.
+CREATE TABLE latest_reported_earthquake (
+    id          smallint     PRIMARY KEY CHECK (id = 1),
+    igp_code    varchar(20)  NOT NULL,
+    magnitude   double precision NOT NULL,
+    reference   varchar(300) NOT NULL,
+    latitude    double precision NOT NULL,
+    longitude   double precision NOT NULL,
+    depth_km    double precision,
+    occurred_at timestamp    NOT NULL,
+    reported_at timestamp    NOT NULL
+);

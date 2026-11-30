@@ -9,6 +9,12 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+    # The outbox relay waits for the broker to confirm each event; an event that no queue receives
+    # comes back (mandatory) and stays in the outbox until a consumer has bound its queue (T10b).
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
   task:
     scheduling:
       pool:
@@ -36,6 +42,22 @@ spring:
           preferred_instant_jdbc_type: TIMESTAMP
 
 rumi:
+  messaging:
+    # true: the outbox relay publishes to RabbitMQ; false: it only logs the events (dev profile).
+    enabled: ${MESSAGING_ENABLED:true}
+  outbox:
+    relay:
+      enabled: ${OUTBOX_RELAY_ENABLED:true}
+      interval: ${OUTBOX_RELAY_INTERVAL:PT2S}
+      batch-size: 50
+      max-attempts: 10
+      initial-backoff: PT5S
+      max-backoff: PT10M
+      publish-timeout: PT5S
+    cleanup:
+      # Published and failed events are kept this long, then deleted every day at 03:00 (server time).
+      retention: ${OUTBOX_RETENTION:P7D}
+      cron: "0 0 3 * * *"
   # Emails (README, "Integración con Amazon SES"). No credentials here: Mailpit needs none and SES takes them
   # from the default AWS chain (environment, profile or the role of the instance).
   email:

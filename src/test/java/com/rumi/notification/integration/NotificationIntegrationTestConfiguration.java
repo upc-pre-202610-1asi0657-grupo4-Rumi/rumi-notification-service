@@ -38,6 +38,8 @@ public class NotificationIntegrationTestConfiguration {
         registry.add("spring.sql.init.mode", () -> "always");
         registry.add("spring.sql.init.schema-locations", () -> "file:docs/schema.sql");
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        // The scenarios check the outbox rows themselves; no relay publishes them.
+        registry.add("rumi.outbox.relay.enabled", () -> "false");
     }
 
     @LocalServerPort

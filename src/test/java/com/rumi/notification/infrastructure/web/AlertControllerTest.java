@@ -312,7 +312,7 @@ class AlertControllerTest {
         when(alertService.getAlert(alert.getId())).thenReturn(alert);
         Alert resolved = AlertFixtures.seismicAlert(AlertSeverity.LOW);
         resolved.resolve(AlertFixtures.NOW);
-        when(alertService.resolveAlert(alert.getId())).thenReturn(resolved);
+        when(alertService.resolveAlert(alert.getId(), USER_ID)).thenReturn(resolved);
 
         mockMvc.perform(patch("/api/v1/alerts/{alertId}/resolve", alert.getId())
                         .with(administratorOf(BUILDING_ID)))
@@ -330,7 +330,7 @@ class AlertControllerTest {
                         .with(residentOf(BUILDING_ID)))
                 .andExpect(status().isForbidden());
 
-        verify(alertService, never()).resolveAlert(any());
+        verify(alertService, never()).resolveAlert(any(), any());
     }
 
     @Test
@@ -342,7 +342,7 @@ class AlertControllerTest {
                         .with(administratorOf(OTHER_BUILDING_ID)))
                 .andExpect(status().isNotFound());
 
-        verify(alertService, never()).resolveAlert(any());
+        verify(alertService, never()).resolveAlert(any(), any());
     }
 
     @Test

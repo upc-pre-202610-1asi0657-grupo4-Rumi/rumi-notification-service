@@ -1,0 +1,13 @@
+# Test profile of the tests that import PostgresTestContainer (@ServiceConnection, schema from docs/schema.sql).
+spring:
+  rabbitmq:
+    listener:
+      simple:
+        # Hermetic tests: no broker unless a test starts its own RabbitMQ container and turns the listener on.
+        auto-startup: false
+
+rumi:
+  outbox:
+    relay:
+      # The tests call the relay and the cleanup themselves.
+      enabled: false

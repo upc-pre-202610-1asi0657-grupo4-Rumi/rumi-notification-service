@@ -284,7 +284,7 @@ public class AlertController {
             @Parameter(hidden = true) @CurrentGatewayUser GatewayUser user
     ) {
         user.requireAdministratorOf(visibleAlert(user, alertId).getBuildingId());
-        return mapper.toResponse(alertService.resolveAlert(alertId));
+        return mapper.toResponse(alertService.resolveAlert(alertId, user.userId()));
     }
 
     /** The alert, if its building is one of the user; otherwise 404, as if it did not exist (T11). */
