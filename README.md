@@ -596,6 +596,10 @@ verified identity. Timeouts: 5 s per attempt, 10 s per call, no SDK retries.
 
 ### Databases created before this change
 
+T10b: apply the `CREATE TABLE` of `outbox_events` (with its indexes) and `latest_reported_earthquake` from
+[`docs/schema.sql`](docs/schema.sql). The latest earthquake fills itself when Seismic starts (it announces the latest
+stored report) or reports a new one.
+
 The SMS of `CRITICAL` alerts add the phone to the recipients and the `SMS` channel to the dispatches:
 
 ```sql
@@ -664,6 +668,31 @@ The devices registered before T7 reach Notification with the IAM backfill (its R
 Existing users get their contact from IAM with the backfill of the IAM README ("Databases created before this
 change").
 
+## Events for the platform (T10b)
+
+Notification publishes its own events through a **transactional outbox** (same pattern as `rumi-iam-service`): each
+event is written in `outbox_events` in the transaction that changes the alert, and a relay publishes it with
+publisher confirms, backoff and up to 10 attempts. Only ids and times in the payloads, never the text of the alert.
+
+| Event | Exchange / routing key | When | Consumer |
+|---|---|---|---|
+| `AlertAcknowledged` | `rumi.notification.events` / `notification.alert.acknowledged` | An administrator acknowledges an alert | IAM (audit timeline of that user) |
+| `AlertResolved` | `rumi.notification.events` / `notification.alert.resolved` | An administrator resolves an alert | IAM (audit timeline of that user) |
+| `SeismicEventReported` (consumed) | `rumi.seismic-correlation.events` / `seismic-correlation.event.reported`, queue `rumi.notification.seismic-event-reported` (+ `.dlq`) | Seismic stores or revises an IGP report | Notification keeps `latest_reported_earthquake` |
+
+```json
+{"eventId": "4e5f...", "alertId": "0b7e...", "buildingId": "7a9b...", "userId": "c1d2...",
+ "occurredAt": "2026-11-29T10:00:00Z"}
+```
+
+**Latest earthquake.** `latest_reported_earthquake` has one row: the latest earthquake reported by the IGP (code,
+magnitude, reference, epicenter, depth, time), from which the platform SMS template `LATEST_EARTHQUAKE` is composed in
+T10e without calling Seismic or the IGP. A report replaces it only if the earthquake is later, or it is a newer
+revision of the same code with other values; an announcement repeated (Seismic announces the latest again when it
+starts) or arriving late changes nothing, so no `processed_events` are needed. A single consumer applies them in order
+and the row is locked while it is updated. A malformed or incomplete message goes to the dead letter queue after the
+listener gives up (3 attempts for any other failure).
+
 ## API documentation
 
 - Swagger UI: <http://localhost:8085/swagger-ui.html>
@@ -717,6 +746,7 @@ Create the database and its tables with [`docs/schema.sql`](docs/schema.sql). Hi
 | `RABBITMQ_HOST` / `RABBITMQ_PORT` | `localhost` / `5672` |
 | `RABBITMQ_USERNAME` / `RABBITMQ_PASSWORD` | `guest` / `guest` |
 | `EMAIL_*`, `SMTP_*`, `AWS_REGION`, `SES_CONFIGURATION_SET`, `ALERT_*` | see "Integración con Amazon SES" |
+| `MESSAGING_ENABLED`, `OUTBOX_RELAY_ENABLED`, `OUTBOX_RELAY_INTERVAL`, `OUTBOX_RETENTION` | `true`, `true`, `PT2S`, `P7D` (T10b) |
 
 With Docker Compose (`rumi-backend/deploy`), the `postgres` container creates `notificationsdb` and its
 tables on first start.
