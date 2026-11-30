@@ -1,5 +1,6 @@
 package com.rumi.notification.infrastructure.web;
 
+import com.rumi.notification.application.ThresholdNotFoundException;
 import com.rumi.notification.application.AlertApplicationService;
 import com.rumi.notification.domain.model.SensorThreshold;
 import com.rumi.notification.infrastructure.web.dto.ThresholdRequestDto;
@@ -66,7 +67,7 @@ public class ThresholdController {
     @ApiResponse(
             responseCode = "400",
             description = "A field is missing or not positive, the warning value is not lower than the critical "
-                    + "value, the sensor belongs to another building, or sensorId is not a valid UUID",
+                    + "value, or sensorId is not a valid UUID",
             content = @Content(
                     mediaType = OpenApiExamples.PROBLEM_JSON,
                     schema = @Schema(implementation = ProblemDetail.class),
@@ -118,7 +119,8 @@ public class ThresholdController {
     )
     @ApiResponse(
             responseCode = "404",
-            description = "The sensor has no threshold",
+            description = "The sensor has no threshold, or its threshold belongs to a building that is not in "
+                    + "the token",
             content = @Content(
                     mediaType = OpenApiExamples.PROBLEM_JSON,
                     schema = @Schema(implementation = ProblemDetail.class),
@@ -150,6 +152,10 @@ public class ThresholdController {
             @Parameter(hidden = true) @CurrentGatewayUser GatewayUser user
     ) {
         SensorThreshold threshold = alertService.getThreshold(sensorId);
+        // A threshold of another building answers 404, as if the sensor had none (T11).
+        if (!user.isMemberOf(threshold.getBuildingId())) {
+            throw new ThresholdNotFoundException(sensorId);
+        }
         user.requireAdministratorOf(threshold.getBuildingId());
         return mapper.toResponse(threshold);
     }

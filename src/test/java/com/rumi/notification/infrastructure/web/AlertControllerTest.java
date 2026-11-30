@@ -189,21 +189,23 @@ class AlertControllerTest {
     }
 
     @Test
-    void aResidentCannotGetAnAlertOfAnotherBuilding() throws Exception {
+    void anAlertOfAnotherBuildingIsNotFoundForAResident() throws Exception {
         Alert alert = AlertFixtures.seismicAlert(AlertSeverity.HIGH);
         when(alertService.getAlert(alert.getId())).thenReturn(alert);
 
+        // T11: 404, the same answer as an alert that does not exist (403 told that it existed).
         mockMvc.perform(get("/api/v1/alerts/{alertId}", alert.getId()).with(residentOf(OTHER_BUILDING_ID)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.detail").value("Alert " + alert.getId() + " was not found"));
     }
 
     @Test
-    void anAdministratorCannotGetAnAlertOfAnotherBuilding() throws Exception {
+    void anAlertOfAnotherBuildingIsNotFoundForAnAdministrator() throws Exception {
         Alert alert = AlertFixtures.seismicAlert(AlertSeverity.HIGH);
         when(alertService.getAlert(alert.getId())).thenReturn(alert);
 
         mockMvc.perform(get("/api/v1/alerts/{alertId}", alert.getId()).with(administratorOf(OTHER_BUILDING_ID)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -289,7 +291,7 @@ class AlertControllerTest {
 
         mockMvc.perform(patch("/api/v1/alerts/{alertId}/acknowledge", alert.getId())
                         .with(administratorOf(OTHER_BUILDING_ID)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());
 
         verify(alertService, never()).acknowledgeAlert(any(), any());
     }
@@ -338,7 +340,7 @@ class AlertControllerTest {
 
         mockMvc.perform(patch("/api/v1/alerts/{alertId}/resolve", alert.getId())
                         .with(administratorOf(OTHER_BUILDING_ID)))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isNotFound());
 
         verify(alertService, never()).resolveAlert(any());
     }

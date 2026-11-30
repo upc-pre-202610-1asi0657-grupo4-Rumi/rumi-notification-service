@@ -41,6 +41,14 @@ record GatewayUser(UUID userId, String role, Set<UUID> buildingIds) {
     }
 
     /**
+     * Whether an alert of that building may be shown to the user. An alert or threshold of another building is
+     * answered 404, as if it did not exist (T11): a 403 would tell that it exists.
+     */
+    boolean isMemberOf(UUID buildingId) {
+        return (ADMINISTRATOR.equals(role) || RESIDENT.equals(role)) && buildingIds.contains(buildingId);
+    }
+
+    /**
      * The user may change the alerts and thresholds of the building: only its ADMINISTRATOR.
      */
     void requireAdministratorOf(UUID buildingId) {

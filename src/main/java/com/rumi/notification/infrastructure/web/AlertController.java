@@ -1,5 +1,6 @@
 package com.rumi.notification.infrastructure.web;
 
+import com.rumi.notification.application.AlertNotFoundException;
 import com.rumi.notification.application.AlertApplicationService;
 import com.rumi.notification.domain.model.Alert;
 import com.rumi.notification.domain.model.AlertStatus;
@@ -139,7 +140,7 @@ public class AlertController {
     )
     @ApiResponse(
             responseCode = "404",
-            description = "No alert has that identifier",
+            description = "No alert has that identifier, or it belongs to a building that is not in the token",
             content = @Content(
                     mediaType = OpenApiExamples.PROBLEM_JSON,
                     schema = @Schema(implementation = ProblemDetail.class),
@@ -152,8 +153,7 @@ public class AlertController {
             @PathVariable UUID alertId,
             @Parameter(hidden = true) @CurrentGatewayUser GatewayUser user
     ) {
-        Alert alert = alertService.getAlert(alertId);
-        user.requireAccessTo(alert.getBuildingId());
+        Alert alert = visibleAlert(user, alertId);
         return mapper.toResponse(alert);
     }
 
@@ -195,7 +195,7 @@ public class AlertController {
     )
     @ApiResponse(
             responseCode = "404",
-            description = "No alert has that identifier",
+            description = "No alert has that identifier, or it belongs to a building that is not in the token",
             content = @Content(
                     mediaType = OpenApiExamples.PROBLEM_JSON,
                     schema = @Schema(implementation = ProblemDetail.class),
@@ -218,7 +218,7 @@ public class AlertController {
             @PathVariable UUID alertId,
             @Parameter(hidden = true) @CurrentGatewayUser GatewayUser user
     ) {
-        user.requireAdministratorOf(alertService.getAlert(alertId).getBuildingId());
+        user.requireAdministratorOf(visibleAlert(user, alertId).getBuildingId());
         return mapper.toResponse(alertService.acknowledgeAlert(alertId, user.userId()));
     }
 
@@ -260,7 +260,7 @@ public class AlertController {
     )
     @ApiResponse(
             responseCode = "404",
-            description = "No alert has that identifier",
+            description = "No alert has that identifier, or it belongs to a building that is not in the token",
             content = @Content(
                     mediaType = OpenApiExamples.PROBLEM_JSON,
                     schema = @Schema(implementation = ProblemDetail.class),
@@ -283,7 +283,16 @@ public class AlertController {
             @PathVariable UUID alertId,
             @Parameter(hidden = true) @CurrentGatewayUser GatewayUser user
     ) {
-        user.requireAdministratorOf(alertService.getAlert(alertId).getBuildingId());
+        user.requireAdministratorOf(visibleAlert(user, alertId).getBuildingId());
         return mapper.toResponse(alertService.resolveAlert(alertId));
+    }
+
+    /** The alert, if its building is one of the user; otherwise 404, as if it did not exist (T11). */
+    private Alert visibleAlert(GatewayUser user, UUID alertId) {
+        Alert alert = alertService.getAlert(alertId);
+        if (!user.isMemberOf(alert.getBuildingId())) {
+            throw new AlertNotFoundException(alertId);
+        }
+        return alert;
     }
 }
