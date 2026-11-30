@@ -27,7 +27,7 @@ class CorrelatedSeismicEventCreatedSubscriberTest {
                             new InMemoryAlertDeviceRepository(), new InMemoryAlertDispatchRepository(),
                             AlertChannelPolicies.DEFAULT, AlertChannelPolicies.PUSH, AlertChannelPolicies.SMS,
                             AlertChannelPolicies.SMS_CAPS, Clock.fixed(AlertFixtures.NOW, ZoneOffset.UTC)),
-                    Clock.fixed(AlertFixtures.NOW, ZoneOffset.UTC)));
+                    new RecordingNotificationEventOutbox(), Clock.fixed(AlertFixtures.NOW, ZoneOffset.UTC)));
 
     private CorrelatedSeismicEventCreated event(UUID riskIndexId, String level) {
         return new CorrelatedSeismicEventCreated(BUILDING_ID, riskIndexId, UUID.randomUUID(), level,

@@ -1,5 +1,8 @@
 package com.rumi.notification.application;
 
+import com.rumi.notification.domain.event.AlertAcknowledged;
+import com.rumi.notification.domain.event.AlertResolved;
+import com.rumi.notification.domain.event.NotificationEventOutbox;
 import com.rumi.notification.domain.model.Alert;
 import com.rumi.notification.domain.model.AlertSeverity;
 import com.rumi.notification.domain.model.AlertStatus;
@@ -22,17 +25,20 @@ public class AlertApplicationService {
     private final AlertRepository alertRepository;
     private final SensorThresholdRepository thresholdRepository;
     private final AlertDispatchPlanner dispatchPlanner;
+    private final NotificationEventOutbox events;
     private final Clock clock;
 
     public AlertApplicationService(
             AlertRepository alertRepository,
             SensorThresholdRepository thresholdRepository,
             AlertDispatchPlanner dispatchPlanner,
+            NotificationEventOutbox events,
             Clock clock
     ) {
         this.alertRepository = alertRepository;
         this.thresholdRepository = thresholdRepository;
         this.dispatchPlanner = dispatchPlanner;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -107,21 +113,28 @@ public class AlertApplicationService {
     }
 
     /**
-     * Records that a user has seen an OPEN alert. {@code userId} may be null when the request does not
-     * come through the API gateway.
+     * Records that a user has seen an OPEN alert, and announces it (AlertAcknowledged, T10b) in the same transaction
+     * for the audit timeline of the user.
      */
     @Transactional
     public Alert acknowledgeAlert(UUID alertId, UUID userId) {
         Alert alert = getAlert(alertId);
         alert.acknowledge(userId, now());
-        return alertRepository.save(alert);
+        Alert saved = alertRepository.save(alert);
+        events.add(AlertAcknowledged.of(saved));
+        return saved;
     }
 
+    /**
+     * Closes the alert on behalf of {@code userId}, and announces it (AlertResolved, T10b) in the same transaction.
+     */
     @Transactional
-    public Alert resolveAlert(UUID alertId) {
+    public Alert resolveAlert(UUID alertId, UUID userId) {
         Alert alert = getAlert(alertId);
         alert.resolve(now());
-        return alertRepository.save(alert);
+        Alert saved = alertRepository.save(alert);
+        events.add(AlertResolved.of(saved, userId));
+        return saved;
     }
 
     /**

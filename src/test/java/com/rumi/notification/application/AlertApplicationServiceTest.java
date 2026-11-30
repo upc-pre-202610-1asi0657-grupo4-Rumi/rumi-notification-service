@@ -1,5 +1,7 @@
 package com.rumi.notification.application;
 
+import com.rumi.notification.domain.event.AlertAcknowledged;
+import com.rumi.notification.domain.event.AlertResolved;
 import com.rumi.notification.AlertFixtures;
 import com.rumi.notification.domain.model.Alert;
 import com.rumi.notification.domain.model.AlertDevice;
@@ -37,9 +39,11 @@ class AlertApplicationServiceTest {
     private final InMemoryAlertDispatchRepository dispatches = new InMemoryAlertDispatchRepository();
     private final InMemoryAlertDeviceRepository devices = new InMemoryAlertDeviceRepository();
     private final Clock clock = Clock.fixed(AlertFixtures.NOW, ZoneOffset.UTC);
+    private final RecordingNotificationEventOutbox outbox = new RecordingNotificationEventOutbox();
     private final AlertApplicationService service = new AlertApplicationService(alertRepository, thresholdRepository,
             new AlertDispatchPlanner(recipients, devices, dispatches, AlertChannelPolicies.DEFAULT,
-                    AlertChannelPolicies.PUSH, AlertChannelPolicies.SMS, AlertChannelPolicies.SMS_CAPS, clock), clock);
+                    AlertChannelPolicies.PUSH, AlertChannelPolicies.SMS, AlertChannelPolicies.SMS_CAPS, clock), outbox,
+            clock);
 
     private CreateAlertFromRiskCommand risk(UUID riskIndexId, String level) {
         return new CreateAlertFromRiskCommand(BUILDING_ID, riskIndexId, UUID.randomUUID(), level,
@@ -229,7 +233,7 @@ class AlertApplicationServiceTest {
 
         assertThat(service.evaluateReading(reading(0.12))).isEmpty();
 
-        service.resolveAlert(first.getId());
+        service.resolveAlert(first.getId(), UUID.randomUUID());
         assertThat(service.evaluateReading(reading(0.12))).isPresent();
     }
 
@@ -256,6 +260,26 @@ class AlertApplicationServiceTest {
         assertThat(acknowledged.getStatus()).isEqualTo(AlertStatus.ACKNOWLEDGED);
         assertThat(acknowledged.getAcknowledgedBy()).isEqualTo(userId);
         assertThat(acknowledged.getAcknowledgedAt()).isEqualTo(AlertFixtures.NOW);
+        assertThat(outbox.events).singleElement().isInstanceOfSatisfying(AlertAcknowledged.class, event -> {
+            assertThat(event.alertId()).isEqualTo(alert.getId());
+            assertThat(event.buildingId()).isEqualTo(BUILDING_ID);
+            assertThat(event.userId()).isEqualTo(userId);
+            assertThat(event.occurredAt()).isEqualTo(AlertFixtures.NOW);
+        });
+    }
+
+    @Test
+    void resolvingAnAlertAnnouncesWhoResolvedIt() {
+        Alert alert = service.createAlertFromRisk(risk(UUID.randomUUID(), "MEDIUM"));
+        UUID userId = UUID.randomUUID();
+
+        service.resolveAlert(alert.getId(), userId);
+
+        assertThat(outbox.events).singleElement().isInstanceOfSatisfying(AlertResolved.class, event -> {
+            assertThat(event.alertId()).isEqualTo(alert.getId());
+            assertThat(event.userId()).isEqualTo(userId);
+            assertThat(event.occurredAt()).isEqualTo(AlertFixtures.NOW);
+        });
     }
 
     @Test
@@ -265,6 +289,7 @@ class AlertApplicationServiceTest {
 
         assertThatThrownBy(() -> service.acknowledgeAlert(alert.getId(), null))
                 .isInstanceOf(AlertStateException.class);
+        assertThat(outbox.events).as("only the first acknowledgement is announced").hasSize(1);
     }
 
     @Test
