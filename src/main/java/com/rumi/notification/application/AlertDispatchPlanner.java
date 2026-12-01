@@ -10,7 +10,6 @@ import com.rumi.notification.domain.repository.AlertRecipientRepository;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -63,7 +62,7 @@ public class AlertDispatchPlanner {
         if (!email && !push && !sms) {
             return 0;
         }
-        Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+        Instant now = Timestamps.now(clock);
         List<AlertRecipient> members = recipients.findByBuildingId(alert.getBuildingId());
         List<AlertDispatch> planned = new ArrayList<>();
         if (sms) {
