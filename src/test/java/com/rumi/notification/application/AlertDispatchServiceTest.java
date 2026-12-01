@@ -171,9 +171,9 @@ class AlertDispatchServiceTest {
                 List.of(new AlertRecipient(otherUser, alert.getBuildingId(), "ana@rumi.pe")),
                 UUID.randomUUID(), AlertFixtures.NOW);
         AlertDispatch other = AlertDispatch.pendingEmail(UUID.randomUUID(), alert, otherUser,
-                AlertFixtures.NOW.plusMillis(1));
+                AlertFixtures.NOW.plusSeconds(1));
         dispatches.addAll(List.of(other));
-        clock.advance(Duration.ofMillis(1));
+        clock.advance(Duration.ofSeconds(1));
 
         assertThat(service.dispatchBatch(DispatchChannel.EMAIL, 20)).isEqualTo(1);
 
