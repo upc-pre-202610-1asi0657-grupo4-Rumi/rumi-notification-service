@@ -117,7 +117,7 @@ class AlertDispatchLockingIntegrationTest {
 
     @Test
     void twoDispatchersRunningAtTheSameTimeNeverSendTheSameEmail() throws Exception {
-        Instant now = Instant.now();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
         Alert alert = alerts.save(AlertFixtures.seismicAlert(UUID.randomUUID(), AlertSeverity.CRITICAL, now));
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> IntStream.range(0, 10)
                 .forEach(index -> {

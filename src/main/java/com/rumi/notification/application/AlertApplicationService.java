@@ -171,6 +171,6 @@ public class AlertApplicationService {
     }
 
     private Instant now() {
-        return clock.instant();
+        return Timestamps.now(clock);
     }
 }

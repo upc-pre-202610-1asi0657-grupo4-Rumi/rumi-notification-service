@@ -19,7 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 
@@ -76,7 +75,7 @@ public class AlertSmsDispatchService {
      */
     @Transactional
     public int dispatchBatch(int batchSize) {
-        Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+        Instant now = Timestamps.now(clock);
         List<AlertDispatch> due = dispatches.lockNextDue(DispatchChannel.SMS, now, batchSize);
         if (due.isEmpty()) {
             return 0;

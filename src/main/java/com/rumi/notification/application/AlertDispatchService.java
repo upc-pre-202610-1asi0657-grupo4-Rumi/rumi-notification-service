@@ -86,7 +86,7 @@ public class AlertDispatchService {
      */
     @Transactional
     public int dispatchBatch(DispatchChannel channel, int batchSize) {
-        Instant now = clock.instant();
+        Instant now = Timestamps.now(clock);
         List<AlertDispatch> due = dispatches.lockNextDue(channel, now, batchSize);
         int sent = 0;
         for (AlertDispatch dispatch : due) {
