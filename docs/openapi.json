@@ -17,12 +17,12 @@
             "description": "Liveness of the service skeleton"
         },
         {
-            "name": "Thresholds",
-            "description": "Alert limits of each sensor; only administrators reach them through the gateway"
+            "name": "Platform: SMS",
+            "description": "SMS of the staff of Rumi to the members of the buildings (T10e)"
         },
         {
-            "name": "Simulations (dev only)",
-            "description": "Raise alerts by hand while the messaging listeners are not running"
+            "name": "Thresholds",
+            "description": "Alert limits of each sensor; only administrators reach them through the gateway"
         },
         {
             "name": "Alerts",
@@ -288,65 +288,81 @@
                 }
             }
         },
-        "/api/v1/alerts/simulations/risk": {
+        "/api/v1/platform/communications/sms": {
             "post": {
                 "tags": [
-                    "Simulations (dev only)"
+                    "Platform: SMS"
                 ],
-                "summary": "Simulate a risk index of Seismic Correlation",
-                "description": "Calls createAlertFromRisk, the method the RabbitMQ listener of the risk event calls. Sending the same riskIndexId twice returns the same alert.",
-                "operationId": "simulateRisk",
+                "summary": "Send a previewed platform SMS",
+                "description": "Sends the text of the preview to the members with an alert phone and consent, read again now. Needs confirm=true and a reason; only the admin who asked for the preview can send it, once, before it expires. At most 200 recipients per send and 300 platform SMS per hour. The send is announced to IAM for the audit log (PLATFORM_SMS_SENT), without phones or text.",
+                "operationId": "send",
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/RiskSimulationRequest"
-                            },
-                            "examples": {
-                                "Critical risk": {
-                                    "description": "Critical risk",
-                                    "value": {
-                                        "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
-                                        "riskLevel": "CRITICAL"
-                                    }
-                                }
+                                "$ref": "#/components/schemas/PlatformSmsSendRequest"
                             }
                         }
                     },
                     "required": true
                 },
                 "responses": {
-                    "201": {
-                        "description": "Alert raised (or the alert already raised for that risk index)",
+                    "202": {
+                        "description": "Accepted and audited; the SMS are on their way",
                         "content": {
-                            "application/json": {
+                            "*/*": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/AlertResponse"
-                                },
-                                "examples": {
-                                    "Critical seismic anomaly": {
-                                        "description": "Critical seismic anomaly",
-                                        "value": {
-                                            "id": "6f1d2c3b-4a5e-4f6d-8c7b-9a0e1f2d3c4b",
-                                            "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
-                                            "type": "SEISMIC_RISK",
-                                            "severity": "CRITICAL",
-                                            "status": "OPEN",
-                                            "title": "Anomal\u00eda estructural cr\u00edtica tras un sismo",
-                                            "message": "Anomal\u00eda estructural cr\u00edtica detectada tras un sismo. Fuente: reporte del IGP (evento 9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b) y sensores del edificio. Detectado: 30/10/2026 09:32 (hora de Lima). Siga el plan de evacuaci\u00f3n de su edificio y las indicaciones de las autoridades. Rumi complementa al SASPe; no es una alerta oficial.",
-                                            "evacuationRequired": true,
-                                            "riskIndexId": "4d2b8f6e-1a3c-4e5d-9f7b-2c4a6e8d0f13",
-                                            "seismicEventId": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b",
-                                            "sensorId": null,
-                                            "zone": null,
-                                            "measuredValue": null,
-                                            "occurredAt": "2026-10-30T14:32:00Z",
-                                            "createdAt": "2026-10-30T14:32:04Z",
-                                            "acknowledgedAt": null,
-                                            "acknowledgedBy": null,
-                                            "resolvedAt": null
-                                        }
-                                    }
+                                    "$ref": "#/components/schemas/PlatformSmsSendResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "No previewId or reason, a reason too short, or confirm not true",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Unknown, expired or already sent preview, a preview of another admin, nobody to send to, or more recipients than a send allows",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "The cap of platform SMS per hour would be exceeded",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Not a PLATFORM_ADMIN",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
                                 }
                             }
                         }
@@ -354,30 +370,19 @@
                 }
             }
         },
-        "/api/v1/alerts/simulations/readings": {
+        "/api/v1/platform/communications/sms/preview": {
             "post": {
                 "tags": [
-                    "Simulations (dev only)"
+                    "Platform: SMS"
                 ],
-                "summary": "Simulate a sensor reading",
-                "description": "Compares the reading with the threshold of the sensor (US15). Answers 201 with the alert when the threshold is exceeded, and 204 when no alert is raised.",
-                "operationId": "simulateReading",
+                "summary": "Preview a platform SMS",
+                "description": "Writes the canonical text of the template (one GSM-7 segment, no free text) and counts the members who gave an alert phone with consent. LATEST_EARTHQUAKE uses the latest earthquake reported by the IGP and says it is not an official alert; DRILL_SCHEDULED needs params.scheduledAt; CHANNEL_TEST takes nothing. The preview expires in 10 minutes.",
+                "operationId": "preview",
                 "requestBody": {
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/ReadingSimulationRequest"
-                            },
-                            "examples": {
-                                "Reading above critical": {
-                                    "description": "Reading above critical",
-                                    "value": {
-                                        "sensorId": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11",
-                                        "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
-                                        "zone": "FLOOR-3-NORTH",
-                                        "value": 0.12
-                                    }
-                                }
+                                "$ref": "#/components/schemas/PlatformSmsPreviewRequest"
                             }
                         }
                     },
@@ -385,46 +390,51 @@
                 },
                 "responses": {
                     "201": {
-                        "description": "Threshold exceeded: alert raised",
+                        "description": "Preview created",
                         "content": {
-                            "application/json": {
+                            "*/*": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/AlertResponse"
-                                },
-                                "examples": {
-                                    "Threshold alert": {
-                                        "description": "Threshold alert",
-                                        "value": {
-                                            "id": "2a4c6e8f-0b1d-4f3a-9c5e-7d9f1b3d5f70",
-                                            "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
-                                            "type": "THRESHOLD_EXCEEDED",
-                                            "severity": "CRITICAL",
-                                            "status": "OPEN",
-                                            "title": "Lectura fuera de umbral",
-                                            "message": "Anomal\u00eda detectada por el sensor 5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11 en la zona FLOOR-3-NORTH: lectura 0,120 sobre el umbral cr\u00edtico 0,100. Detectado: 30/10/2026 10:10 (hora de Lima). Siga el plan de su edificio y las indicaciones de las autoridades.",
-                                            "evacuationRequired": false,
-                                            "riskIndexId": null,
-                                            "seismicEventId": null,
-                                            "sensorId": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11",
-                                            "zone": "FLOOR-3-NORTH",
-                                            "measuredValue": 0.12,
-                                            "occurredAt": "2026-10-30T15:10:00Z",
-                                            "createdAt": "2026-10-30T15:10:01Z",
-                                            "acknowledgedAt": null,
-                                            "acknowledgedBy": null,
-                                            "resolvedAt": null
-                                        }
-                                    }
+                                    "$ref": "#/components/schemas/PlatformSmsPreviewResponse"
                                 }
                             }
                         }
                     },
-                    "204": {
-                        "description": "No alert: no threshold, reading below it, or an active alert exists",
+                    "400": {
+                        "description": "Unknown template, or a missing or invalid scheduledAt",
                         "content": {
-                            "*/*": {
+                            "application/problem+json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/AlertResponse"
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "LATEST_EARTHQUAKE without an earthquake reported by the IGP",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Not a PLATFORM_ADMIN",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
                                 }
                             }
                         }
@@ -1285,39 +1295,117 @@
                     }
                 }
             },
-            "RiskSimulationRequest": {
+            "PlatformSmsSendRequest": {
                 "type": "object",
-                "description": "Risk index to simulate, as Seismic Correlation would publish it (dev profile only)",
+                "description": "Confirmation of a previewed platform SMS",
                 "properties": {
-                    "buildingId": {
+                    "previewId": {
                         "type": "string",
                         "format": "uuid",
-                        "description": "Building whose risk was calculated",
-                        "example": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d"
+                        "description": "Id of the preview"
                     },
-                    "riskIndexId": {
+                    "reason": {
                         "type": "string",
-                        "format": "uuid",
-                        "description": "Risk index id; a new one is generated when omitted",
-                        "example": "4d2b8f6e-1a3c-4e5d-9f7b-2c4a6e8d0f13"
+                        "description": "Why it is sent (10 to 500 characters); it goes to the audit log",
+                        "example": "Simulacro nacional del 5 de diciembre",
+                        "maxLength": 500,
+                        "minLength": 0
                     },
-                    "seismicEventId": {
-                        "type": "string",
-                        "format": "uuid",
-                        "description": "Seismic event id; a new one is generated when omitted",
-                        "example": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b"
-                    },
-                    "riskLevel": {
-                        "type": "string",
-                        "description": "LOW, MEDIUM, HIGH or CRITICAL",
-                        "example": "CRITICAL",
-                        "minLength": 1
+                    "confirm": {
+                        "type": "boolean",
+                        "description": "Must be true"
                     }
                 },
                 "required": [
-                    "buildingId",
-                    "riskLevel"
+                    "confirm",
+                    "previewId",
+                    "reason"
                 ]
+            },
+            "PlatformSmsSendResponse": {
+                "type": "object",
+                "description": "The platform SMS was accepted and audited",
+                "properties": {
+                    "campaignId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id of the send (the id of the preview)"
+                    },
+                    "recipients": {
+                        "type": "integer",
+                        "format": "int32",
+                        "description": "Members that get the SMS",
+                        "example": 37
+                    }
+                }
+            },
+            "PlatformSmsPreviewRequest": {
+                "type": "object",
+                "description": "Template of the platform SMS and its parameters",
+                "properties": {
+                    "template": {
+                        "type": "string",
+                        "description": "LATEST_EARTHQUAKE, DRILL_SCHEDULED or CHANNEL_TEST",
+                        "enum": [
+                            "LATEST_EARTHQUAKE",
+                            "DRILL_SCHEDULED",
+                            "CHANNEL_TEST"
+                        ],
+                        "example": "DRILL_SCHEDULED"
+                    },
+                    "params": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "DRILL_SCHEDULED needs scheduledAt (ISO 8601 with offset, in the next 90 days); the other templates take none",
+                        "example": {
+                            "scheduledAt": "2026-12-05T10:00:00-05:00"
+                        }
+                    }
+                },
+                "required": [
+                    "template"
+                ]
+            },
+            "PlatformSmsPreviewResponse": {
+                "type": "object",
+                "description": "What the SMS would say, to how many and at what cost",
+                "properties": {
+                    "previewId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id to confirm the send with",
+                        "example": "2c4e6a8b-1d3f-4b5c-9e7a-0f2d4b6c8e1a"
+                    },
+                    "text": {
+                        "type": "string",
+                        "description": "Canonical text written by the service (one GSM-7 segment, no accents)"
+                    },
+                    "length": {
+                        "type": "integer",
+                        "format": "int32",
+                        "description": "Characters of the text (at most 160)",
+                        "example": 121
+                    },
+                    "recipients": {
+                        "type": "integer",
+                        "format": "int32",
+                        "description": "Members with an alert phone and consent today",
+                        "example": 37
+                    },
+                    "estimatedCostUsd": {
+                        "type": "number",
+                        "description": "Estimated cost in USD",
+                        "example": 1.85
+                    },
+                    "expiresAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Until when the preview can be confirmed",
+                        "example": "2026-11-30T15:10:00Z"
+                    }
+                }
             },
             "AlertResponse": {
                 "type": "object",
@@ -1437,42 +1525,6 @@
                         "description": "When the alert was resolved (UTC)"
                     }
                 }
-            },
-            "ReadingSimulationRequest": {
-                "type": "object",
-                "description": "Sensor reading to compare with its threshold, as Structural Monitoring would publish it (dev profile only)",
-                "properties": {
-                    "sensorId": {
-                        "type": "string",
-                        "format": "uuid",
-                        "description": "Sensor of the reading",
-                        "example": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11"
-                    },
-                    "buildingId": {
-                        "type": "string",
-                        "format": "uuid",
-                        "description": "Building of the sensor",
-                        "example": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d"
-                    },
-                    "zone": {
-                        "type": "string",
-                        "description": "Zone of the sensor",
-                        "example": "FLOOR-3-NORTH",
-                        "maxLength": 50,
-                        "minLength": 0
-                    },
-                    "value": {
-                        "type": "number",
-                        "format": "double",
-                        "description": "Measured value",
-                        "example": 0.12
-                    }
-                },
-                "required": [
-                    "buildingId",
-                    "sensorId",
-                    "value"
-                ]
             },
             "HealthResponse": {
                 "type": "object",
