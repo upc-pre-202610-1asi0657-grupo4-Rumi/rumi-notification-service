@@ -55,6 +55,19 @@ class AlertApplicationServiceTest {
     }
 
     @Test
+    void theStoredInstantsHaveNoFractionOfASecond() {
+        Clock withNanoseconds = Clock.fixed(AlertFixtures.NOW.plusNanos(122_094_500), ZoneOffset.UTC);
+        AlertApplicationService serviceWithNanoseconds = new AlertApplicationService(alertRepository,
+                thresholdRepository, new AlertDispatchPlanner(recipients, devices, dispatches,
+                AlertChannelPolicies.DEFAULT, AlertChannelPolicies.PUSH, AlertChannelPolicies.SMS,
+                AlertChannelPolicies.SMS_CAPS, withNanoseconds), outbox, withNanoseconds);
+
+        Alert alert = serviceWithNanoseconds.createAlertFromRisk(risk(UUID.randomUUID(), "HIGH"));
+
+        assertThat(alert.getCreatedAt()).isEqualTo(AlertFixtures.NOW);
+    }
+
+    @Test
     void createsAnOpenAlertFromARiskIndex() {
         UUID riskIndexId = UUID.randomUUID();
 
