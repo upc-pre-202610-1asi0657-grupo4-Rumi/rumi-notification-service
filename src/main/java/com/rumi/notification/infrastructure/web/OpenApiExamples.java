@@ -14,8 +14,8 @@ final class OpenApiExamples {
               "type": "SEISMIC_RISK",
               "severity": "CRITICAL",
               "status": "OPEN",
-              "title": "Seismic risk CRITICAL",
-              "message": "Critical structural risk after the seismic event. Evacuate the building now using the nearest evacuation route.",
+              "title": "Anomalía estructural crítica tras un sismo",
+              "message": "Anomalía estructural crítica detectada tras un sismo. Fuente: reporte del IGP (evento 9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b) y sensores del edificio. Detectado: 30/10/2026 09:32 (hora de Lima). Siga el plan de evacuación de su edificio y las indicaciones de las autoridades. Rumi complementa al SASPe; no es una alerta oficial.",
               "evacuationRequired": true,
               "riskIndexId": "4d2b8f6e-1a3c-4e5d-9f7b-2c4a6e8d0f13",
               "seismicEventId": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b",
@@ -36,8 +36,8 @@ final class OpenApiExamples {
               "type": "THRESHOLD_EXCEEDED",
               "severity": "CRITICAL",
               "status": "OPEN",
-              "title": "Sensor threshold exceeded",
-              "message": "Reading 0.120 in zone FLOOR-3-NORTH reached the critical threshold 0.100 of sensor 5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11.",
+              "title": "Lectura fuera de umbral",
+              "message": "Anomalía detectada por el sensor 5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11 en la zona FLOOR-3-NORTH: lectura 0,120 sobre el umbral crítico 0,100. Detectado: 30/10/2026 10:10 (hora de Lima). Siga el plan de su edificio y las indicaciones de las autoridades.",
               "evacuationRequired": false,
               "riskIndexId": null,
               "seismicEventId": null,
@@ -59,8 +59,8 @@ final class OpenApiExamples {
                 "type": "SEISMIC_RISK",
                 "severity": "MEDIUM",
                 "status": "OPEN",
-                "title": "Seismic risk MEDIUM",
-                "message": "Medium structural risk after the seismic event. A structural inspection of the affected zones is recommended.",
+                "title": "Anomalía estructural media tras un sismo",
+                "message": "Anomalía estructural media detectada tras un sismo. Fuente: reporte del IGP (evento 9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b) y sensores del edificio. Detectado: 06/10/2026 09:32 (hora de Lima). Se recomienda inspeccionar las zonas afectadas. Siga el plan de su edificio y las indicaciones de las autoridades.",
                 "evacuationRequired": false,
                 "riskIndexId": "3c9a1e7d-4b2f-4d8e-a6c1-7e5f3b2d1a90",
                 "seismicEventId": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b",
@@ -82,8 +82,8 @@ final class OpenApiExamples {
               "type": "SEISMIC_RISK",
               "severity": "MEDIUM",
               "status": "ACKNOWLEDGED",
-              "title": "Seismic risk MEDIUM",
-              "message": "Medium structural risk after the seismic event. A structural inspection of the affected zones is recommended.",
+              "title": "Anomalía estructural media tras un sismo",
+              "message": "Anomalía estructural media detectada tras un sismo. Fuente: reporte del IGP (evento 9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b) y sensores del edificio. Detectado: 06/10/2026 09:32 (hora de Lima). Se recomienda inspeccionar las zonas afectadas. Siga el plan de su edificio y las indicaciones de las autoridades.",
               "evacuationRequired": false,
               "riskIndexId": "3c9a1e7d-4b2f-4d8e-a6c1-7e5f3b2d1a90",
               "seismicEventId": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b",
@@ -104,8 +104,8 @@ final class OpenApiExamples {
               "type": "SEISMIC_RISK",
               "severity": "MEDIUM",
               "status": "RESOLVED",
-              "title": "Seismic risk MEDIUM",
-              "message": "Medium structural risk after the seismic event. A structural inspection of the affected zones is recommended.",
+              "title": "Anomalía estructural media tras un sismo",
+              "message": "Anomalía estructural media detectada tras un sismo. Fuente: reporte del IGP (evento 9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b) y sensores del edificio. Detectado: 06/10/2026 09:32 (hora de Lima). Se recomienda inspeccionar las zonas afectadas. Siga el plan de su edificio y las indicaciones de las autoridades.",
               "evacuationRequired": false,
               "riskIndexId": "3c9a1e7d-4b2f-4d8e-a6c1-7e5f3b2d1a90",
               "seismicEventId": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b",
@@ -137,13 +137,31 @@ final class OpenApiExamples {
               "instance": "/api/v1/alerts"
             }""";
 
-    static final String RESIDENT_FORBIDDEN_ERROR = """
+    static final String MISSING_IDENTITY_ERROR = """
+            {
+              "type": "about:blank",
+              "title": "Unauthorized",
+              "status": 401,
+              "detail": "The request has no user identity from the API gateway",
+              "instance": "/api/v1/alerts"
+            }""";
+
+    static final String BUILDING_FORBIDDEN_ERROR = """
             {
               "type": "about:blank",
               "title": "Forbidden",
               "status": 403,
-              "detail": "You do not have access to the alerts of building 7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+              "detail": "You do not have access to building 7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
               "instance": "/api/v1/alerts"
+            }""";
+
+    static final String ADMINISTRATOR_ONLY_ERROR = """
+            {
+              "type": "about:blank",
+              "title": "Forbidden",
+              "status": 403,
+              "detail": "Only the administrator of the building can do this",
+              "instance": "/api/v1/alerts/0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a/acknowledge"
             }""";
 
     static final String ALERT_NOT_FOUND_ERROR = """

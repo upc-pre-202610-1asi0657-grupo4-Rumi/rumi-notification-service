@@ -9,6 +9,20 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:guest}
     password: ${RABBITMQ_PASSWORD:guest}
+    # Explicit timeout: a broker that is down fails a connection attempt in 3 s instead of the 60 s of Spring, so
+    # the outbox relay (or the publisher) backs off at once and nothing waits for it.
+    connection-timeout: 3s
+    # The outbox relay waits for the broker to confirm each event; an event that no queue receives
+    # comes back (mandatory) and stays in the outbox until a consumer has bound its queue (T10b).
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+  task:
+    scheduling:
+      pool:
+        # The push, email and SMS dispatchers run on their own threads: a slow email run never holds a push.
+        size: 3
   web:
     # Error messages are always in English, whatever the locale of the server or the client.
     locale: en
@@ -29,6 +43,130 @@ spring:
           time_zone: UTC
         type:
           preferred_instant_jdbc_type: TIMESTAMP
+
+rumi:
+  messaging:
+    # true: the outbox relay publishes to RabbitMQ; false: it only logs the events (dev profile).
+    enabled: ${MESSAGING_ENABLED:true}
+  outbox:
+    relay:
+      enabled: ${OUTBOX_RELAY_ENABLED:true}
+      interval: ${OUTBOX_RELAY_INTERVAL:PT2S}
+      batch-size: 50
+      max-attempts: 10
+      initial-backoff: PT5S
+      max-backoff: PT10M
+      publish-timeout: PT5S
+    cleanup:
+      # Published and failed events are kept this long, then deleted every day at 03:00 (server time).
+      retention: ${OUTBOX_RETENTION:P7D}
+      cron: "0 0 3 * * *"
+  # Emails (README, "Integración con Amazon SES"). No credentials here: Mailpit needs none and SES takes them
+  # from the default AWS chain (environment, profile or the role of the instance).
+  email:
+    # fake (default: nothing leaves the process), smtp (Mailpit in local) or ses (Amazon SES).
+    provider: ${EMAIL_PROVIDER:fake}
+    # With ses it must be a verified identity (an address or a domain).
+    from: ${EMAIL_FROM:Rumi <no-reply@rumi.local>}
+    smtp:
+      host: ${SMTP_HOST:localhost}
+      port: ${SMTP_PORT:1025}
+      connect-timeout: 3s
+      read-timeout: 5s
+    ses:
+      region: ${AWS_REGION:us-east-1}
+      # Optional: a configuration set to publish bounces and complaints (SNS, CloudWatch).
+      configuration-set: ${SES_CONFIGURATION_SET:}
+      api-call-timeout: 10s
+      api-call-attempt-timeout: 5s
+  # SMS of the CRITICAL alerts (README, "Integración con AWS End User Messaging SMS"). No credentials here: the
+  # aws adapter takes them from the default AWS chain (environment, profile or the role of the instance).
+  sms:
+    # fake (default, also when empty: nothing leaves the process) or aws (AWS End User Messaging SMS, API
+    # pinpoint-sms-voice-v2; needs the paid plan of AWS and production access to send to unverified numbers).
+    provider: ${SMS_PROVIDER:fake}
+    aws:
+      region: ${AWS_REGION:us-east-1}
+      # Optional maximum price per SMS in USD (for example 0.05000); a pricier route is not used.
+      max-price: ${SMS_MAX_PRICE:}
+      connect-timeout: 3s
+      # Past it the SMS is UNKNOWN and never retried: SendTextMessage has no idempotency key.
+      api-call-attempt-timeout: 5s
+      api-call-timeout: 10s
+  # Platform SMS with closed templates (T10e): a PLATFORM_ADMIN previews and then confirms them. They go to the members
+  # who gave an alert phone with consent, through the same SmsSender as the alert SMS (fake by default).
+  platform-sms:
+    # How long a preview can be confirmed.
+    preview-ttl: ${PLATFORM_SMS_PREVIEW_TTL:PT10M}
+    # Most recipients of one send and most platform SMS per hour (409 and 429 past them).
+    max-per-send: ${PLATFORM_SMS_MAX_PER_SEND:200}
+    max-per-hour: ${PLATFORM_SMS_MAX_PER_HOUR:300}
+    # Estimated price of one SMS in USD, only for the cost shown in the preview.
+    price-usd: ${PLATFORM_SMS_PRICE_USD:0.05}
+  # Push notifications (README, "Integración con Firebase Cloud Messaging"). No credentials here: the service
+  # account file is mounted read only and only its path inside the container is passed.
+  push:
+    # fake (default, also when empty: nothing leaves the process) or fcm (FCM HTTP v1; the legacy API is not used).
+    provider: ${PUSH_PROVIDER:fake}
+    fcm:
+      project-id: ${FIREBASE_PROJECT_ID:}
+      credentials-path: ${FIREBASE_CREDENTIALS_PATH:}
+      connect-timeout: 3s
+      read-timeout: 5s
+      # true: FCM checks every message without delivering it (a dry run).
+      validate-only: ${FCM_VALIDATE_ONLY:false}
+  # Alert emails (README, "Correos de alerta"): one email per member of the building for each new alert of
+  # min-severity or more, sent by a dispatcher that reads alert_dispatches.
+  alerts:
+    # Page of the frontend that shows an alert; emails and pushes link to <app-url>/<alert id>.
+    app-url: ${ALERT_APP_URL:http://localhost:4200/alerts}
+    email:
+      min-severity: ${ALERT_EMAIL_MIN_SEVERITY:HIGH}
+      # An email still pending this long after the alert is skipped (the alert stays in the app).
+      max-delay: ${ALERT_EMAIL_MAX_DELAY:PT1H}
+    push:
+      # One push per device of each member of the building (T7); the fast channel of QA-01.
+      min-severity: ${ALERT_PUSH_MIN_SEVERITY:HIGH}
+      # Also the time to live of the push in FCM: it never arrives later than this after the alert.
+      max-delay: ${ALERT_PUSH_MAX_DELAY:PT1H}
+    sms:
+      # One SMS per member with an alert phone (only with its consent). CRITICAL only: each SMS costs.
+      min-severity: ${ALERT_SMS_MIN_SEVERITY:CRITICAL}
+      # Also the time to live of the SMS at the provider.
+      max-delay: ${ALERT_SMS_MAX_DELAY:PT1H}
+      # Caps on cost: SMS per alert (the other members get a SKIPPED dispatch) and SMS per hour across all alerts
+      # and instances (past it, due SMS are SKIPPED with a WARN). README, "Costos y topes".
+      max-per-alert: ${ALERT_SMS_MAX_PER_ALERT:50}
+      max-per-hour: ${ALERT_SMS_MAX_PER_HOUR:200}
+    dispatch:
+      enabled: ${ALERT_DISPATCH_ENABLED:true}
+      # Pace of the dispatcher: up to batch-size emails per run, a pause of interval between runs. The emails of
+      # one run are sent one after the other, so the real rate also depends on how fast the provider answers.
+      interval: ${ALERT_DISPATCH_INTERVAL:PT1S}
+      batch-size: ${ALERT_DISPATCH_BATCH_SIZE:20}
+      # Failures that retrying can fix: 5 attempts, waiting 5 s, 10 s, 20 s... up to 5 min.
+      max-attempts: 5
+      initial-backoff: PT5S
+      max-backoff: PT5M
+      # Push dispatcher, apart from the email one so that emails waiting never delay a push.
+      push:
+        enabled: ${ALERT_PUSH_DISPATCH_ENABLED:true}
+        interval: ${ALERT_PUSH_DISPATCH_INTERVAL:PT0.5S}
+        batch-size: ${ALERT_PUSH_DISPATCH_BATCH_SIZE:100}
+        # Failures that retrying can fix: 5 attempts, waiting 2 s, 4 s, 8 s... up to 1 min (or the Retry-After of
+        # FCM, if longer).
+        max-attempts: 5
+        initial-backoff: PT2S
+        max-backoff: PT1M
+      # SMS dispatcher, apart from the others. Failures that retrying can fix: 3 attempts, waiting 5 s, 10 s... up
+      # to 1 min. A timeout after sending (UNKNOWN) is never retried: the provider has no idempotency key.
+      sms:
+        enabled: ${ALERT_SMS_DISPATCH_ENABLED:true}
+        interval: ${ALERT_SMS_DISPATCH_INTERVAL:PT1S}
+        batch-size: ${ALERT_SMS_DISPATCH_BATCH_SIZE:20}
+        max-attempts: 3
+        initial-backoff: PT5S
+        max-backoff: PT1M
 
 springdoc:
   api-docs:

@@ -10,10 +10,27 @@ Feature: Alerts backed by PostgreSQL
     Then the building has 1 "OPEN" alert with severity "HIGH"
     And the alert does not require evacuation
 
-  Scenario: A critical risk index asks the residents to evacuate (US16)
+  Scenario: A critical risk index points the residents to the building evacuation plan (US16)
     When Seismic Correlation reports a "CRITICAL" risk index for the building
     Then the building has 1 "OPEN" alert with severity "CRITICAL"
-    And the alert requires evacuation
+    And the alert points the residents to the building evacuation plan without ordering an evacuation
+
+  Scenario: A critical alert is emailed once to each member of the building
+    Given the members "luis.quispe@rumi.pe" and "ana.torres@rumi.pe" get the alerts of the building
+    When Seismic Correlation reports a "CRITICAL" risk index for the building
+    And the same risk index is delivered again
+    Then each member gets one alert email
+
+  Scenario: A critical alert is pushed once to each device of the members
+    Given the member "luis.quispe@rumi.pe" gets the alerts of the building on 2 devices
+    When Seismic Correlation reports a "CRITICAL" risk index for the building
+    And the same risk index is delivered again
+    Then each device gets one push and the member gets one email
+
+  Scenario: A medium alert is not emailed
+    Given the members "luis.quispe@rumi.pe" and "ana.torres@rumi.pe" get the alerts of the building
+    When Seismic Correlation reports a "MEDIUM" risk index for the building
+    Then no alert email is planned
 
   Scenario: A risk index delivered twice raises only one alert
     When Seismic Correlation reports a "MEDIUM" risk index for the building
@@ -42,4 +59,14 @@ Feature: Alerts backed by PostgreSQL
   Scenario: A resident cannot read the alerts of another building
     Given Seismic Correlation reports a "LOW" risk index for the building
     When a resident of another building lists the alerts of the building
+    Then the request is rejected with status 403
+
+  Scenario: An administrator cannot read the alerts of another building
+    Given Seismic Correlation reports a "LOW" risk index for the building
+    When an administrator of another building lists the alerts of the building
+    Then the request is rejected with status 403
+
+  Scenario: A resident cannot acknowledge an alert of their building
+    Given Seismic Correlation reports a "HIGH" risk index for the building
+    When a resident of the building acknowledges the alert
     Then the request is rejected with status 403

@@ -1,5 +1,8 @@
 package com.rumi.notification.application;
 
+import com.rumi.notification.domain.event.AlertAcknowledged;
+import com.rumi.notification.domain.event.AlertResolved;
+import com.rumi.notification.domain.event.NotificationEventOutbox;
 import com.rumi.notification.domain.model.Alert;
 import com.rumi.notification.domain.model.AlertSeverity;
 import com.rumi.notification.domain.model.AlertStatus;
@@ -21,15 +24,21 @@ public class AlertApplicationService {
 
     private final AlertRepository alertRepository;
     private final SensorThresholdRepository thresholdRepository;
+    private final AlertDispatchPlanner dispatchPlanner;
+    private final NotificationEventOutbox events;
     private final Clock clock;
 
     public AlertApplicationService(
             AlertRepository alertRepository,
             SensorThresholdRepository thresholdRepository,
+            AlertDispatchPlanner dispatchPlanner,
+            NotificationEventOutbox events,
             Clock clock
     ) {
         this.alertRepository = alertRepository;
         this.thresholdRepository = thresholdRepository;
+        this.dispatchPlanner = dispatchPlanner;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -37,13 +46,14 @@ public class AlertApplicationService {
      * Raises the alert of a risk index calculated by Seismic Correlation (US14, US16). The RabbitMQ
      * listener of the risk event calls this method. It is idempotent: when the same risk index arrives
      * again, for example because the broker redelivers the message, the alert already raised is
-     * returned and no new alert is created.
+     * returned and no new alert is created. A new HIGH or CRITICAL alert also plans its emails, in the same
+     * transaction (AlertDispatchPlanner).
      */
     @Transactional
     public Alert createAlertFromRisk(CreateAlertFromRiskCommand command) {
         AlertSeverity severity = AlertSeverity.fromRiskLevel(command.riskLevel());
         return alertRepository.findByRiskIndexId(command.riskIndexId())
-                .orElseGet(() -> alertRepository.save(Alert.fromSeismicRisk(
+                .orElseGet(() -> raise(Alert.fromSeismicRisk(
                         UUID.randomUUID(),
                         command.buildingId(),
                         command.riskIndexId(),
@@ -78,7 +88,13 @@ public class AlertApplicationService {
                 command.recordedAt(),
                 now()
         );
-        return Optional.of(alertRepository.save(alert));
+        return Optional.of(raise(alert));
+    }
+
+    private Alert raise(Alert alert) {
+        Alert saved = alertRepository.save(alert);
+        dispatchPlanner.plan(saved);
+        return saved;
     }
 
     /**
@@ -97,21 +113,28 @@ public class AlertApplicationService {
     }
 
     /**
-     * Records that a user has seen an OPEN alert. {@code userId} may be null when the request does not
-     * come through the API gateway.
+     * Records that a user has seen an OPEN alert, and announces it (AlertAcknowledged, T10b) in the same transaction
+     * for the audit timeline of the user.
      */
     @Transactional
     public Alert acknowledgeAlert(UUID alertId, UUID userId) {
         Alert alert = getAlert(alertId);
         alert.acknowledge(userId, now());
-        return alertRepository.save(alert);
+        Alert saved = alertRepository.save(alert);
+        events.add(AlertAcknowledged.of(saved));
+        return saved;
     }
 
+    /**
+     * Closes the alert on behalf of {@code userId}, and announces it (AlertResolved, T10b) in the same transaction.
+     */
     @Transactional
-    public Alert resolveAlert(UUID alertId) {
+    public Alert resolveAlert(UUID alertId, UUID userId) {
         Alert alert = getAlert(alertId);
         alert.resolve(now());
-        return alertRepository.save(alert);
+        Alert saved = alertRepository.save(alert);
+        events.add(AlertResolved.of(saved, userId));
+        return saved;
     }
 
     /**
@@ -128,8 +151,8 @@ public class AlertApplicationService {
         }
         SensorThreshold threshold = existing.get();
         if (!threshold.belongsTo(buildingId)) {
-            throw new IllegalArgumentException(
-                    "Sensor " + sensorId + " belongs to building " + threshold.getBuildingId());
+            // The sensor has a threshold in another building: "not found" for this one, without naming the other.
+            throw new ThresholdNotFoundException(sensorId);
         }
         threshold.changeLimits(warningValue, criticalValue, now());
         return thresholdRepository.save(threshold);
@@ -148,6 +171,6 @@ public class AlertApplicationService {
     }
 
     private Instant now() {
-        return clock.instant();
+        return Timestamps.now(clock);
     }
 }

@@ -1,0 +1,17 @@
+ALERTA {{severity}} · TU EDIFICIO
+
+{{title}}
+
+{{message}}
+
+Detectado por Rumi: {{detectedAt}} (hora de Lima).
+
+Ver la alerta en Rumi: {{link}}
+
+Rumi complementa al SASPe; no es una alerta oficial. Ante un sismo, siga el plan de su edificio
+y las indicaciones de las autoridades.
+
+Recibes este correo porque eres miembro de este edificio en Rumi. Tu correo se usa solo para enviarte
+alertas de seguridad.
+
+Rumi · Kuntur Labs

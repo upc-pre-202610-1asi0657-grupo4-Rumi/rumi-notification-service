@@ -2,8 +2,8 @@
     "openapi": "3.1.0",
     "info": {
         "title": "Rumi Notification Service API",
-        "description": "REST API of the Alerts & Notification bounded context. Skeleton: only the health endpoint exists; functionality is planned for later sprints.",
-        "version": "0.1.0"
+        "description": "REST API of the Alerts & Notification bounded context: alerts raised by seismic risk (US14, US16) or by sensor readings that exceed a threshold (US15), and the thresholds of each sensor.",
+        "version": "0.2.0"
     },
     "servers": [
         {
@@ -15,9 +15,1160 @@
         {
             "name": "Health",
             "description": "Liveness of the service skeleton"
+        },
+        {
+            "name": "Platform: SMS",
+            "description": "SMS of the staff of Rumi to the members of the buildings (T10e)"
+        },
+        {
+            "name": "Thresholds",
+            "description": "Alert limits of each sensor; only administrators reach them through the gateway"
+        },
+        {
+            "name": "Alerts",
+            "description": "Alerts raised by seismic risk or by sensor readings that exceed a threshold"
         }
     ],
     "paths": {
+        "/api/v1/thresholds/{sensorId}": {
+            "get": {
+                "tags": [
+                    "Thresholds"
+                ],
+                "summary": "Get the threshold of a sensor",
+                "description": "Returns the alert limits of the sensor (US15).",
+                "operationId": "getThreshold",
+                "parameters": [
+                    {
+                        "name": "sensorId",
+                        "in": "path",
+                        "description": "Identifier of the sensor",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "example": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Threshold of the sensor",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ThresholdResponse"
+                                },
+                                "examples": {
+                                    "Configured threshold": {
+                                        "description": "Configured threshold",
+                                        "value": {
+                                            "sensorId": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11",
+                                            "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "warningValue": 0.05,
+                                            "criticalValue": 0.1,
+                                            "updatedAt": "2026-10-30T15:00:00Z"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The sensor has no threshold, or its threshold belongs to a building that is not in the token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "No threshold": {
+                                        "description": "No threshold",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Not Found",
+                                            "status": 404,
+                                            "detail": "Sensor 5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11 has no threshold",
+                                            "instance": "/api/v1/thresholds/5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request has no user identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "No identity": {
+                                        "description": "No identity",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no user identity from the API gateway",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The building of the sensor is not in the token, or the user is not its administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Other building": {
+                                        "description": "Other building",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "You do not have access to building 7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "tags": [
+                    "Thresholds"
+                ],
+                "summary": "Configure the threshold of a sensor",
+                "description": "Creates the threshold of the sensor or changes its limits (US15). A reading at or above the warning value raises a HIGH alert; at or above the critical value, a CRITICAL alert. The warning value must be lower than the critical value.",
+                "operationId": "configureThreshold",
+                "parameters": [
+                    {
+                        "name": "sensorId",
+                        "in": "path",
+                        "description": "Identifier of the sensor",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "example": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11"
+                    }
+                ],
+                "requestBody": {
+                    "description": "Building of the sensor and its limits",
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ThresholdRequest"
+                            },
+                            "examples": {
+                                "Vibration limits": {
+                                    "description": "Vibration limits",
+                                    "value": {
+                                        "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                        "warningValue": 0.05,
+                                        "criticalValue": 0.1
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Threshold created or updated",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ThresholdResponse"
+                                },
+                                "examples": {
+                                    "Configured threshold": {
+                                        "description": "Configured threshold",
+                                        "value": {
+                                            "sensorId": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11",
+                                            "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "warningValue": 0.05,
+                                            "criticalValue": 0.1,
+                                            "updatedAt": "2026-10-30T15:00:00Z"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "A field is missing or not positive, the warning value is not lower than the critical value, or sensorId is not a valid UUID",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Negative value": {
+                                        "description": "Negative value",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Bad Request",
+                                            "status": 400,
+                                            "detail": "Invalid request content.",
+                                            "instance": "/api/v1/thresholds/5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11",
+                                            "errors": {
+                                                "warningValue": "must be greater than 0"
+                                            }
+                                        }
+                                    },
+                                    "Warning above critical": {
+                                        "description": "Warning above critical",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Bad Request",
+                                            "status": 400,
+                                            "detail": "Warning value must be lower than the critical value",
+                                            "instance": "/api/v1/thresholds/5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request has no user identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "No identity": {
+                                        "description": "No identity",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no user identity from the API gateway",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The building is not in the token, or the user is not its administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Other building": {
+                                        "description": "Other building",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "You do not have access to building 7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/platform/communications/sms": {
+            "post": {
+                "tags": [
+                    "Platform: SMS"
+                ],
+                "summary": "Send a previewed platform SMS",
+                "description": "Sends the text of the preview to the members with an alert phone and consent, read again now. Needs confirm=true and a reason; only the admin who asked for the preview can send it, once, before it expires. At most 200 recipients per send and 300 platform SMS per hour. The send is announced to IAM for the audit log (PLATFORM_SMS_SENT), without phones or text.",
+                "operationId": "send",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlatformSmsSendRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "202": {
+                        "description": "Accepted and audited; the SMS are on their way",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlatformSmsSendResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "No previewId or reason, a reason too short, or confirm not true",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Unknown, expired or already sent preview, a preview of another admin, nobody to send to, or more recipients than a send allows",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "The cap of platform SMS per hour would be exceeded",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Not a PLATFORM_ADMIN",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/platform/communications/sms/preview": {
+            "post": {
+                "tags": [
+                    "Platform: SMS"
+                ],
+                "summary": "Preview a platform SMS",
+                "description": "Writes the canonical text of the template (one GSM-7 segment, no free text) and counts the members who gave an alert phone with consent. LATEST_EARTHQUAKE uses the latest earthquake reported by the IGP and says it is not an official alert; DRILL_SCHEDULED needs params.scheduledAt; CHANNEL_TEST takes nothing. The preview expires in 10 minutes.",
+                "operationId": "preview",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PlatformSmsPreviewRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "description": "Preview created",
+                        "content": {
+                            "*/*": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PlatformSmsPreviewResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Unknown template, or a missing or invalid scheduledAt",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "LATEST_EARTHQUAKE without an earthquake reported by the IGP",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Not a PLATFORM_ADMIN",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/alerts/{alertId}/resolve": {
+            "patch": {
+                "tags": [
+                    "Alerts"
+                ],
+                "summary": "Resolve an alert",
+                "description": "Closes an OPEN or ACKNOWLEDGED alert when no further action is needed. A resolved threshold alert lets the sensor raise a new one. Only the ADMINISTRATOR of the building of the alert can do it.",
+                "operationId": "resolveAlert",
+                "parameters": [
+                    {
+                        "name": "alertId",
+                        "in": "path",
+                        "description": "Identifier of the alert",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "example": "0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a"
+                    }
+                ],
+                "responses": {
+                    "401": {
+                        "description": "The request has no user identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "No identity": {
+                                        "description": "No identity",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no user identity from the API gateway",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The building of the alert is not in the token, or the user is not its administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Other building": {
+                                        "description": "Other building",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "You do not have access to building 7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    },
+                                    "Resident": {
+                                        "description": "Resident",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "Only the administrator of the building can do this",
+                                            "instance": "/api/v1/alerts/0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a/acknowledge"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "200": {
+                        "description": "Alert resolved",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AlertResponse"
+                                },
+                                "examples": {
+                                    "Resolved alert": {
+                                        "description": "Resolved alert",
+                                        "value": {
+                                            "id": "0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a",
+                                            "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "type": "SEISMIC_RISK",
+                                            "severity": "MEDIUM",
+                                            "status": "RESOLVED",
+                                            "title": "Anomal\u00eda estructural media tras un sismo",
+                                            "message": "Anomal\u00eda estructural media detectada tras un sismo. Fuente: reporte del IGP (evento 9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b) y sensores del edificio. Detectado: 06/10/2026 09:32 (hora de Lima). Se recomienda inspeccionar las zonas afectadas. Siga el plan de su edificio y las indicaciones de las autoridades.",
+                                            "evacuationRequired": false,
+                                            "riskIndexId": "3c9a1e7d-4b2f-4d8e-a6c1-7e5f3b2d1a90",
+                                            "seismicEventId": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b",
+                                            "sensorId": null,
+                                            "zone": null,
+                                            "measuredValue": null,
+                                            "occurredAt": "2026-10-06T14:32:00Z",
+                                            "createdAt": "2026-10-06T14:32:00Z",
+                                            "acknowledgedAt": "2026-10-30T15:20:00Z",
+                                            "acknowledgedBy": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+                                            "resolvedAt": "2026-10-30T16:05:00Z"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "No alert has that identifier, or it belongs to a building that is not in the token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Unknown alert": {
+                                        "description": "Unknown alert",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Not Found",
+                                            "status": 404,
+                                            "detail": "Alert 0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a was not found",
+                                            "instance": "/api/v1/alerts/0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The alert is already RESOLVED",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Already resolved": {
+                                        "description": "Already resolved",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Conflict",
+                                            "status": 409,
+                                            "detail": "Alert 0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a is already RESOLVED",
+                                            "instance": "/api/v1/alerts/0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a/resolve"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/alerts/{alertId}/acknowledge": {
+            "patch": {
+                "tags": [
+                    "Alerts"
+                ],
+                "summary": "Acknowledge an alert",
+                "description": "Records that the administrator has seen an OPEN alert. Only the ADMINISTRATOR of the building of the alert can do it; the user comes from the X-User-Id header added by the gateway.",
+                "operationId": "acknowledgeAlert",
+                "parameters": [
+                    {
+                        "name": "alertId",
+                        "in": "path",
+                        "description": "Identifier of the alert",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "example": "0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a"
+                    }
+                ],
+                "responses": {
+                    "401": {
+                        "description": "The request has no user identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "No identity": {
+                                        "description": "No identity",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no user identity from the API gateway",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The building of the alert is not in the token, or the user is not its administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Other building": {
+                                        "description": "Other building",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "You do not have access to building 7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    },
+                                    "Resident": {
+                                        "description": "Resident",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "Only the administrator of the building can do this",
+                                            "instance": "/api/v1/alerts/0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a/acknowledge"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "200": {
+                        "description": "Alert acknowledged",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AlertResponse"
+                                },
+                                "examples": {
+                                    "Acknowledged alert": {
+                                        "description": "Acknowledged alert",
+                                        "value": {
+                                            "id": "0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a",
+                                            "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "type": "SEISMIC_RISK",
+                                            "severity": "MEDIUM",
+                                            "status": "ACKNOWLEDGED",
+                                            "title": "Anomal\u00eda estructural media tras un sismo",
+                                            "message": "Anomal\u00eda estructural media detectada tras un sismo. Fuente: reporte del IGP (evento 9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b) y sensores del edificio. Detectado: 06/10/2026 09:32 (hora de Lima). Se recomienda inspeccionar las zonas afectadas. Siga el plan de su edificio y las indicaciones de las autoridades.",
+                                            "evacuationRequired": false,
+                                            "riskIndexId": "3c9a1e7d-4b2f-4d8e-a6c1-7e5f3b2d1a90",
+                                            "seismicEventId": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b",
+                                            "sensorId": null,
+                                            "zone": null,
+                                            "measuredValue": null,
+                                            "occurredAt": "2026-10-06T14:32:00Z",
+                                            "createdAt": "2026-10-06T14:32:00Z",
+                                            "acknowledgedAt": "2026-10-30T15:20:00Z",
+                                            "acknowledgedBy": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+                                            "resolvedAt": null
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "No alert has that identifier, or it belongs to a building that is not in the token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Unknown alert": {
+                                        "description": "Unknown alert",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Not Found",
+                                            "status": 404,
+                                            "detail": "Alert 0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a was not found",
+                                            "instance": "/api/v1/alerts/0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "The alert is not OPEN",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Already acknowledged": {
+                                        "description": "Already acknowledged",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Conflict",
+                                            "status": 409,
+                                            "detail": "Alert 0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a is ACKNOWLEDGED and cannot be acknowledged",
+                                            "instance": "/api/v1/alerts/0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a/acknowledge"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/thresholds": {
+            "get": {
+                "tags": [
+                    "Thresholds"
+                ],
+                "summary": "List the thresholds of a building",
+                "description": "Returns the thresholds of the sensors of the building (US15). The list is empty when no sensor has a threshold yet.",
+                "operationId": "listThresholds",
+                "parameters": [
+                    {
+                        "name": "buildingId",
+                        "in": "query",
+                        "description": "Identifier of the building",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "example": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Thresholds of the building (possibly none)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/ThresholdResponse"
+                                    }
+                                },
+                                "examples": {
+                                    "One threshold": {
+                                        "description": "One threshold",
+                                        "value": [
+                                            {
+                                                "sensorId": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11",
+                                                "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                                "warningValue": 0.05,
+                                                "criticalValue": 0.1,
+                                                "updatedAt": "2026-10-30T15:00:00Z"
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "buildingId is missing or is not a valid UUID",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request has no user identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "No identity": {
+                                        "description": "No identity",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no user identity from the API gateway",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The building is not in the token, or the user is not its administrator",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Other building": {
+                                        "description": "Other building",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "You do not have access to building 7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/alerts": {
+            "get": {
+                "tags": [
+                    "Alerts"
+                ],
+                "summary": "List the alerts of a building",
+                "description": "Returns the alerts of the building, newest first (US14, US15, US16). Filter by status to get, for example, only the OPEN alerts. Only an ADMINISTRATOR or a RESIDENT of the building, as stated in their token, can list them.",
+                "operationId": "listAlerts",
+                "parameters": [
+                    {
+                        "name": "buildingId",
+                        "in": "query",
+                        "description": "Identifier of the building",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "example": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d"
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "Only alerts with this status",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "OPEN",
+                                "ACKNOWLEDGED",
+                                "RESOLVED"
+                            ]
+                        },
+                        "example": "OPEN"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Alerts of the building (possibly none)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/AlertResponse"
+                                    }
+                                },
+                                "examples": {
+                                    "One open alert": {
+                                        "description": "One open alert",
+                                        "value": [
+                                            {
+                                                "id": "0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a",
+                                                "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                                "type": "SEISMIC_RISK",
+                                                "severity": "MEDIUM",
+                                                "status": "OPEN",
+                                                "title": "Anomal\u00eda estructural media tras un sismo",
+                                                "message": "Anomal\u00eda estructural media detectada tras un sismo. Fuente: reporte del IGP (evento 9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b) y sensores del edificio. Detectado: 06/10/2026 09:32 (hora de Lima). Se recomienda inspeccionar las zonas afectadas. Siga el plan de su edificio y las indicaciones de las autoridades.",
+                                                "evacuationRequired": false,
+                                                "riskIndexId": "3c9a1e7d-4b2f-4d8e-a6c1-7e5f3b2d1a90",
+                                                "seismicEventId": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b",
+                                                "sensorId": null,
+                                                "zone": null,
+                                                "measuredValue": null,
+                                                "occurredAt": "2026-10-06T14:32:00Z",
+                                                "createdAt": "2026-10-06T14:32:00Z",
+                                                "acknowledgedAt": null,
+                                                "acknowledgedBy": null,
+                                                "resolvedAt": null
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "buildingId is missing or is not a valid UUID, or status is not OPEN, ACKNOWLEDGED or RESOLVED",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Missing building id": {
+                                        "description": "Missing building id",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Bad Request",
+                                            "status": 400,
+                                            "detail": "Required parameter 'buildingId' is not present.",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    },
+                                    "Unknown status": {
+                                        "description": "Unknown status",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Bad Request",
+                                            "status": 400,
+                                            "detail": "Failed to convert 'status' with value: 'CLOSED'",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request has no user identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "No identity": {
+                                        "description": "No identity",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no user identity from the API gateway",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The building is not in the token of the user",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Other building": {
+                                        "description": "Other building",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "You do not have access to building 7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/alerts/{alertId}": {
+            "get": {
+                "tags": [
+                    "Alerts"
+                ],
+                "summary": "Get an alert",
+                "description": "Returns one alert with its message: the anomaly, its source, when it was detected and a reference to the building's plan and the authorities. When evacuationRequired is true (CRITICAL seismic risk, US16) the app shows the building's evacuation plan; Rumi never orders an evacuation.",
+                "operationId": "getAlert",
+                "parameters": [
+                    {
+                        "name": "alertId",
+                        "in": "path",
+                        "description": "Identifier of the alert",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "example": "0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The alert",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AlertResponse"
+                                },
+                                "examples": {
+                                    "Critical seismic anomaly": {
+                                        "description": "Critical seismic anomaly",
+                                        "value": {
+                                            "id": "6f1d2c3b-4a5e-4f6d-8c7b-9a0e1f2d3c4b",
+                                            "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "type": "SEISMIC_RISK",
+                                            "severity": "CRITICAL",
+                                            "status": "OPEN",
+                                            "title": "Anomal\u00eda estructural cr\u00edtica tras un sismo",
+                                            "message": "Anomal\u00eda estructural cr\u00edtica detectada tras un sismo. Fuente: reporte del IGP (evento 9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b) y sensores del edificio. Detectado: 30/10/2026 09:32 (hora de Lima). Siga el plan de evacuaci\u00f3n de su edificio y las indicaciones de las autoridades. Rumi complementa al SASPe; no es una alerta oficial.",
+                                            "evacuationRequired": true,
+                                            "riskIndexId": "4d2b8f6e-1a3c-4e5d-9f7b-2c4a6e8d0f13",
+                                            "seismicEventId": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b",
+                                            "sensorId": null,
+                                            "zone": null,
+                                            "measuredValue": null,
+                                            "occurredAt": "2026-10-30T14:32:00Z",
+                                            "createdAt": "2026-10-30T14:32:04Z",
+                                            "acknowledgedAt": null,
+                                            "acknowledgedBy": null,
+                                            "resolvedAt": null
+                                        }
+                                    },
+                                    "Threshold alert": {
+                                        "description": "Threshold alert",
+                                        "value": {
+                                            "id": "2a4c6e8f-0b1d-4f3a-9c5e-7d9f1b3d5f70",
+                                            "buildingId": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "type": "THRESHOLD_EXCEEDED",
+                                            "severity": "CRITICAL",
+                                            "status": "OPEN",
+                                            "title": "Lectura fuera de umbral",
+                                            "message": "Anomal\u00eda detectada por el sensor 5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11 en la zona FLOOR-3-NORTH: lectura 0,120 sobre el umbral cr\u00edtico 0,100. Detectado: 30/10/2026 10:10 (hora de Lima). Siga el plan de su edificio y las indicaciones de las autoridades.",
+                                            "evacuationRequired": false,
+                                            "riskIndexId": null,
+                                            "seismicEventId": null,
+                                            "sensorId": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11",
+                                            "zone": "FLOOR-3-NORTH",
+                                            "measuredValue": 0.12,
+                                            "occurredAt": "2026-10-30T15:10:00Z",
+                                            "createdAt": "2026-10-30T15:10:01Z",
+                                            "acknowledgedAt": null,
+                                            "acknowledgedBy": null,
+                                            "resolvedAt": null
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "The request has no user identity from the gateway",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "No identity": {
+                                        "description": "No identity",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Unauthorized",
+                                            "status": 401,
+                                            "detail": "The request has no user identity from the API gateway",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "The building of the alert is not in the token of the user",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Other building": {
+                                        "description": "Other building",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Forbidden",
+                                            "status": 403,
+                                            "detail": "You do not have access to building 7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d",
+                                            "instance": "/api/v1/alerts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "No alert has that identifier, or it belongs to a building that is not in the token",
+                        "content": {
+                            "application/problem+json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProblemDetail"
+                                },
+                                "examples": {
+                                    "Unknown alert": {
+                                        "description": "Unknown alert",
+                                        "value": {
+                                            "type": "about:blank",
+                                            "title": "Not Found",
+                                            "status": 404,
+                                            "detail": "Alert 0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a was not found",
+                                            "instance": "/api/v1/alerts/0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/alerts/health": {
             "get": {
                 "tags": [
@@ -52,6 +1203,329 @@
     },
     "components": {
         "schemas": {
+            "ThresholdRequest": {
+                "type": "object",
+                "description": "Alert limits of a sensor",
+                "properties": {
+                    "buildingId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Building where the sensor is installed",
+                        "example": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d"
+                    },
+                    "warningValue": {
+                        "type": "number",
+                        "format": "double",
+                        "description": "A reading at or above this value raises a HIGH alert",
+                        "example": 0.05
+                    },
+                    "criticalValue": {
+                        "type": "number",
+                        "format": "double",
+                        "description": "A reading at or above this value raises a CRITICAL alert; it must be greater than the warning value",
+                        "example": 0.1
+                    }
+                },
+                "required": [
+                    "buildingId",
+                    "criticalValue",
+                    "warningValue"
+                ]
+            },
+            "ThresholdResponse": {
+                "type": "object",
+                "description": "Alert limits configured for a sensor",
+                "properties": {
+                    "sensorId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Sensor the threshold applies to",
+                        "example": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11"
+                    },
+                    "buildingId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Building where the sensor is installed",
+                        "example": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d"
+                    },
+                    "warningValue": {
+                        "type": "number",
+                        "format": "double",
+                        "description": "A reading at or above this value raises a HIGH alert",
+                        "example": 0.05
+                    },
+                    "criticalValue": {
+                        "type": "number",
+                        "format": "double",
+                        "description": "A reading at or above this value raises a CRITICAL alert",
+                        "example": 0.1
+                    },
+                    "updatedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Last change of the limits (UTC)",
+                        "example": "2026-10-30T15:00:00Z"
+                    }
+                }
+            },
+            "ProblemDetail": {
+                "type": "object",
+                "properties": {
+                    "type": {
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "integer",
+                        "format": "int32"
+                    },
+                    "detail": {
+                        "type": "string"
+                    },
+                    "instance": {
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "properties": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                }
+            },
+            "PlatformSmsSendRequest": {
+                "type": "object",
+                "description": "Confirmation of a previewed platform SMS",
+                "properties": {
+                    "previewId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id of the preview"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "Why it is sent (10 to 500 characters); it goes to the audit log",
+                        "example": "Simulacro nacional del 5 de diciembre",
+                        "maxLength": 500,
+                        "minLength": 0
+                    },
+                    "confirm": {
+                        "type": "boolean",
+                        "description": "Must be true"
+                    }
+                },
+                "required": [
+                    "confirm",
+                    "previewId",
+                    "reason"
+                ]
+            },
+            "PlatformSmsSendResponse": {
+                "type": "object",
+                "description": "The platform SMS was accepted and audited",
+                "properties": {
+                    "campaignId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id of the send (the id of the preview)"
+                    },
+                    "recipients": {
+                        "type": "integer",
+                        "format": "int32",
+                        "description": "Members that get the SMS",
+                        "example": 37
+                    }
+                }
+            },
+            "PlatformSmsPreviewRequest": {
+                "type": "object",
+                "description": "Template of the platform SMS and its parameters",
+                "properties": {
+                    "template": {
+                        "type": "string",
+                        "description": "LATEST_EARTHQUAKE, DRILL_SCHEDULED or CHANNEL_TEST",
+                        "enum": [
+                            "LATEST_EARTHQUAKE",
+                            "DRILL_SCHEDULED",
+                            "CHANNEL_TEST"
+                        ],
+                        "example": "DRILL_SCHEDULED"
+                    },
+                    "params": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "description": "DRILL_SCHEDULED needs scheduledAt (ISO 8601 with offset, in the next 90 days); the other templates take none",
+                        "example": {
+                            "scheduledAt": "2026-12-05T10:00:00-05:00"
+                        }
+                    }
+                },
+                "required": [
+                    "template"
+                ]
+            },
+            "PlatformSmsPreviewResponse": {
+                "type": "object",
+                "description": "What the SMS would say, to how many and at what cost",
+                "properties": {
+                    "previewId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Id to confirm the send with",
+                        "example": "2c4e6a8b-1d3f-4b5c-9e7a-0f2d4b6c8e1a"
+                    },
+                    "text": {
+                        "type": "string",
+                        "description": "Canonical text written by the service (one GSM-7 segment, no accents)"
+                    },
+                    "length": {
+                        "type": "integer",
+                        "format": "int32",
+                        "description": "Characters of the text (at most 160)",
+                        "example": 121
+                    },
+                    "recipients": {
+                        "type": "integer",
+                        "format": "int32",
+                        "description": "Members with an alert phone and consent today",
+                        "example": 37
+                    },
+                    "estimatedCostUsd": {
+                        "type": "number",
+                        "description": "Estimated cost in USD",
+                        "example": 1.85
+                    },
+                    "expiresAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Until when the preview can be confirmed",
+                        "example": "2026-11-30T15:10:00Z"
+                    }
+                }
+            },
+            "AlertResponse": {
+                "type": "object",
+                "description": "An alert about a building",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Identifier generated by the service",
+                        "example": "0b7e4c2a-9d1f-4e3b-8a6c-5f2d1e0c9b8a"
+                    },
+                    "buildingId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Building the alert is about",
+                        "example": "7a9b3c1d-2e4f-4b6a-8c0d-1e2f3a4b5c6d"
+                    },
+                    "type": {
+                        "type": "string",
+                        "description": "SEISMIC_RISK when raised by a risk index, THRESHOLD_EXCEEDED when raised by a reading",
+                        "enum": [
+                            "SEISMIC_RISK",
+                            "THRESHOLD_EXCEEDED"
+                        ],
+                        "example": "SEISMIC_RISK"
+                    },
+                    "severity": {
+                        "type": "string",
+                        "description": "LOW, MEDIUM, HIGH or CRITICAL",
+                        "enum": [
+                            "LOW",
+                            "MEDIUM",
+                            "HIGH",
+                            "CRITICAL"
+                        ],
+                        "example": "CRITICAL"
+                    },
+                    "status": {
+                        "type": "string",
+                        "description": "OPEN, ACKNOWLEDGED or RESOLVED",
+                        "enum": [
+                            "OPEN",
+                            "ACKNOWLEDGED",
+                            "RESOLVED"
+                        ],
+                        "example": "OPEN"
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Short title of the alert, in Spanish",
+                        "example": "Anomal\u00eda estructural cr\u00edtica tras un sismo"
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Message for the residents, in Spanish: the anomaly, its source, when it was detected and a reference to the building's plan and the authorities. It never orders an evacuation",
+                        "example": "Anomal\u00eda estructural cr\u00edtica detectada tras un sismo. Fuente: reporte del IGP (evento 9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b) y sensores del edificio. Detectado: 30/10/2026 09:32 (hora de Lima). Siga el plan de evacuaci\u00f3n de su edificio y las indicaciones de las autoridades. Rumi complementa al SASPe; no es una alerta oficial."
+                    },
+                    "evacuationRequired": {
+                        "type": "boolean",
+                        "description": "True for a CRITICAL seismic risk (US16): the app shows the building's evacuation plan prominently. Rumi never orders an evacuation; the residents follow the building's plan and the authorities",
+                        "example": true
+                    },
+                    "riskIndexId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Risk index of Seismic Correlation that raised the alert; null for threshold alerts",
+                        "example": "3c9a1e7d-4b2f-4d8e-a6c1-7e5f3b2d1a90"
+                    },
+                    "seismicEventId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Seismic event reported by the IGP; null for threshold alerts",
+                        "example": "9e8d7c6b-5a4f-4e3d-b2c1-0a9f8e7d6c5b"
+                    },
+                    "sensorId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "Sensor whose reading raised the alert; null for seismic risk alerts",
+                        "example": "5d1c2f0e-8f4a-4a53-9a7e-0f3b1c9d7a11"
+                    },
+                    "zone": {
+                        "type": "string",
+                        "description": "Zone of the sensor; null for seismic risk alerts",
+                        "example": "FLOOR-3-NORTH"
+                    },
+                    "measuredValue": {
+                        "type": "number",
+                        "format": "double",
+                        "description": "Reading that exceeded the threshold; null for seismic risk alerts",
+                        "example": 0.12
+                    },
+                    "occurredAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the risk was calculated or the reading was recorded (UTC)",
+                        "example": "2026-10-06T14:32:00Z"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the alert was raised (UTC)",
+                        "example": "2026-10-06T14:32:05Z"
+                    },
+                    "acknowledgedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the alert was acknowledged (UTC)"
+                    },
+                    "acknowledgedBy": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "User who acknowledged the alert"
+                    },
+                    "resolvedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the alert was resolved (UTC)"
+                    }
+                }
+            },
             "HealthResponse": {
                 "type": "object",
                 "description": "Liveness information of the service",
