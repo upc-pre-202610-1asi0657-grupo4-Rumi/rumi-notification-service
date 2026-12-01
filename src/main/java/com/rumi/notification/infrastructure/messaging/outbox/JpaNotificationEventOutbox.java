@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rumi.notification.domain.event.AlertAcknowledged;
 import com.rumi.notification.domain.event.AlertResolved;
+import com.rumi.notification.domain.event.PlatformSmsSent;
 import com.rumi.notification.domain.event.NotificationEventOutbox;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -37,6 +38,12 @@ public class JpaNotificationEventOutbox implements NotificationEventOutbox {
     @Transactional(propagation = Propagation.MANDATORY)
     public void add(AlertResolved event) {
         store(event.eventId(), event.alertId(), AlertResolved.EVENT_TYPE, event, event.occurredAt());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void add(PlatformSmsSent event) {
+        store(event.eventId(), event.campaignId(), PlatformSmsSent.EVENT_TYPE, event, event.occurredAt());
     }
 
     private void store(UUID eventId, UUID aggregateId, String eventType, Object event, Instant occurredAt) {

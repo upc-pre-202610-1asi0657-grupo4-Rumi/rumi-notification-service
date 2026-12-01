@@ -49,6 +49,11 @@ public class JpaAlertRecipientRepository implements AlertRecipientRepository {
         return recipients.findById(new AlertRecipientJpaEntity.Key(userId, buildingId)).map(this::toDomain);
     }
 
+    @Override
+    public List<AlertRecipient> findWithPhone() {
+        return recipients.findByPhoneIsNotNullOrderByUserIdAscBuildingIdAsc().stream().map(this::toDomain).toList();
+    }
+
     private AlertRecipient toDomain(AlertRecipientJpaEntity entity) {
         return new AlertRecipient(entity.getUserId(), entity.getBuildingId(), entity.getEmail(), entity.getPhone());
     }

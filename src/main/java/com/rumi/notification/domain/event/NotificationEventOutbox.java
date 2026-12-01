@@ -10,4 +10,6 @@ public interface NotificationEventOutbox {
     void add(AlertAcknowledged event);
 
     void add(AlertResolved event);
+
+    void add(PlatformSmsSent event);
 }

@@ -43,4 +43,12 @@ final class InMemoryAlertRecipientRepository implements AlertRecipientRepository
                 .filter(recipient -> recipient.userId().equals(userId) && recipient.buildingId().equals(buildingId))
                 .findFirst();
     }
+
+    @Override
+    public List<AlertRecipient> findWithPhone() {
+        return recipients.stream()
+                .filter(AlertRecipient::hasPhone)
+                .sorted(Comparator.comparing(AlertRecipient::userId))
+                .toList();
+    }
 }

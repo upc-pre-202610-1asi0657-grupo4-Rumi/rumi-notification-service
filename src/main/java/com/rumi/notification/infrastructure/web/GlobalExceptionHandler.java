@@ -1,7 +1,9 @@
 package com.rumi.notification.infrastructure.web;
 
+import com.rumi.notification.application.PlatformSmsRateLimitException;
 import com.rumi.notification.application.ResourceNotFoundException;
 import com.rumi.notification.domain.model.AlertStateException;
+import com.rumi.notification.domain.model.PlatformSmsStateException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -57,6 +59,21 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(BuildingAccessDeniedException.class)
     public ProblemDetail handleBuildingAccessDenied(BuildingAccessDeniedException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
+    }
+
+    @ExceptionHandler(PlatformAccessDeniedException.class)
+    public ProblemDetail handlePlatformAccessDenied(PlatformAccessDeniedException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, exception.getMessage());
+    }
+
+    @ExceptionHandler(PlatformSmsStateException.class)
+    public ProblemDetail handlePlatformSmsState(PlatformSmsStateException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+    }
+
+    @ExceptionHandler(PlatformSmsRateLimitException.class)
+    public ProblemDetail handlePlatformSmsRateLimit(PlatformSmsRateLimitException exception) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, exception.getMessage());
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

@@ -28,4 +28,7 @@ public interface AlertRecipientRepository {
     List<AlertRecipient> findByBuildingId(UUID buildingId);
 
     Optional<AlertRecipient> find(UUID userId, UUID buildingId);
+
+    /** Every member who gave an alert phone with consent, of any building (platform SMS, T10e). */
+    List<AlertRecipient> findWithPhone();
 }

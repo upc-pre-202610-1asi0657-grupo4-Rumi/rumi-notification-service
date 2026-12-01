@@ -57,8 +57,10 @@ Risk trend alerts (US27) and push delivery are planned for later sprints.
 | PUT | `/api/v1/thresholds/{sensorId}` | Create or change the threshold of a sensor | administrator of the building | `ThresholdRequest` | `200` `ThresholdResponse` | US15 |
 | GET | `/api/v1/thresholds/{sensorId}` | Get the threshold of a sensor | administrator of the building | none | `200` `ThresholdResponse` | US15 |
 | GET | `/api/v1/thresholds?buildingId={id}` | List the thresholds of a building | administrator of the building | none | `200` `ThresholdResponse[]` | US15 |
+| POST | `/api/v1/platform/communications/sms/preview` | Preview a platform SMS of a closed template | `PLATFORM_ADMIN` | `PlatformSmsPreviewRequest` | `201` `PlatformSmsPreviewResponse` | T10e |
+| POST | `/api/v1/platform/communications/sms` | Send a previewed platform SMS | `PLATFORM_ADMIN` | `PlatformSmsSendRequest` | `202` `PlatformSmsSendResponse` | T10e |
 
-Implemented functional endpoints: 7.
+Implemented functional endpoints: 9.
 
 Errors follow RFC 7807 (`application/problem+json`): `400` invalid input, `401` no user identity from the
 gateway, `403` the building of the request is not in the token or the action is for its administrator, `404` unknown
@@ -678,6 +680,7 @@ publisher confirms, backoff and up to 10 attempts. Only ids and times in the pay
 |---|---|---|---|
 | `AlertAcknowledged` | `rumi.notification.events` / `notification.alert.acknowledged` | An administrator acknowledges an alert | IAM (audit timeline of that user) |
 | `AlertResolved` | `rumi.notification.events` / `notification.alert.resolved` | An administrator resolves an alert | IAM (audit timeline of that user) |
+| `PlatformSmsSent` | `rumi.notification.events` / `notification.platform.sms-sent` | A PLATFORM_ADMIN sends a platform SMS (T10e) | IAM (audit log of the platform, `PLATFORM_SMS_SENT`, with the reason) |
 | `SeismicEventReported` (consumed) | `rumi.seismic-correlation.events` / `seismic-correlation.event.reported`, queue `rumi.notification.seismic-event-reported` (+ `.dlq`) | Seismic stores or revises an IGP report | Notification keeps `latest_reported_earthquake` |
 
 ```json
@@ -692,6 +695,30 @@ revision of the same code with other values; an announcement repeated (Seismic a
 starts) or arriving late changes nothing, so no `processed_events` are needed. A single consumer applies them in order
 and the row is locked while it is updated. A malformed or incomplete message goes to the dead letter queue after the
 listener gives up (3 attempts for any other failure).
+
+## SMS de la plataforma (T10e)
+
+A `PLATFORM_ADMIN` sends SMS to the members of the buildings only with **closed templates**: the service writes the
+text, never the staff. Free text would need a new consent of the recipients and stays out (pending).
+
+| Template | Text (one GSM-7 segment, no accents) | Params |
+|---|---|---|
+| `LATEST_EARTHQUAKE` | The latest earthquake reported by the IGP (`latest_reported_earthquake`): magnitude, date and time in Lima and the reference, and "Informativo, no es alerta oficial." (Rumi complements the SASPe). `409` if the IGP has not reported one | none |
+| `DRILL_SCHEDULED` | A drill on a date and time in Lima, with a reminder to read the evacuation plan of the building | `scheduledAt` (ISO 8601 with offset, in the next 90 days) |
+| `CHANNEL_TEST` | A test of the SMS channel | none |
+
+1. `POST .../sms/preview` with `{template, params?}` returns `{previewId, text, length, recipients, estimatedCostUsd,
+   expiresAt}`. The preview lasts `PLATFORM_SMS_PREVIEW_TTL` (10 minutes).
+2. `POST .../sms` with `{previewId, reason, confirm: true}` returns `202 {campaignId, recipients}`. Only the admin who
+   asked for the preview sends it, once and before it expires (`409` otherwise).
+
+| Rule | Detail |
+|---|---|
+| Recipients | Members with an alert phone and consent (`alert_recipients.phone`, from IAM), read again when sending; one SMS per user even if it belongs to several buildings |
+| Caps | `PLATFORM_SMS_MAX_PER_SEND` (200) recipients per send (`409`) and `PLATFORM_SMS_MAX_PER_HOUR` (300) platform SMS per hour across sends (`429`); counted from `platform_sms_campaigns` |
+| Audit | `PlatformSmsSent` by the outbox, in the same transaction: actor, role, reason, template and number of recipients, never phones or text. IAM records `PLATFORM_SMS_SENT` |
+| Provider | The same `SmsSender` as the alert SMS (`fake` by default; `aws` needs the paid plan). One attempt per SMS after the commit, no retries (no idempotency key at the provider); each outcome is logged with the masked number |
+| Who | The gateway keeps the routes for `PLATFORM_ADMIN` and this service checks it again: no identity `401`, any other role `403` |
 
 ## API documentation
 
