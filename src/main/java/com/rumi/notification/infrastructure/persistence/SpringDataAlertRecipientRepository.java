@@ -13,6 +13,8 @@ public interface SpringDataAlertRecipientRepository
 
     List<AlertRecipientJpaEntity> findByBuildingIdOrderByUserIdAsc(UUID buildingId);
 
+    List<AlertRecipientJpaEntity> findByPhoneIsNotNullOrderByUserIdAscBuildingIdAsc();
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("DELETE FROM AlertRecipientJpaEntity r WHERE r.userId = :userId")
     int deleteByUserId(@Param("userId") UUID userId);

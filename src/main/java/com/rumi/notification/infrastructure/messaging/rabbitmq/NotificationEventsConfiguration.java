@@ -2,6 +2,7 @@ package com.rumi.notification.infrastructure.messaging.rabbitmq;
 
 import com.rumi.notification.domain.event.AlertAcknowledged;
 import com.rumi.notification.domain.event.AlertResolved;
+import com.rumi.notification.domain.event.PlatformSmsSent;
 import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
@@ -28,6 +29,8 @@ public class NotificationEventsConfiguration {
     public static final String EVENTS_EXCHANGE = "rumi.notification.events";
     public static final String ALERT_ACKNOWLEDGED_ROUTING_KEY = "notification.alert.acknowledged";
     public static final String ALERT_RESOLVED_ROUTING_KEY = "notification.alert.resolved";
+    /** A platform SMS was sent (T10e); IAM writes it in the audit log of the platform. */
+    public static final String PLATFORM_SMS_SENT_ROUTING_KEY = "notification.platform.sms-sent";
 
     public static final String SEISMIC_EXCHANGE = NotificationMessagingConfiguration.EXCHANGE;
     public static final String SEISMIC_EVENT_REPORTED_ROUTING_KEY = "seismic-correlation.event.reported";
@@ -41,6 +44,9 @@ public class NotificationEventsConfiguration {
         }
         if (AlertResolved.EVENT_TYPE.equals(eventType)) {
             return ALERT_RESOLVED_ROUTING_KEY;
+        }
+        if (PlatformSmsSent.EVENT_TYPE.equals(eventType)) {
+            return PLATFORM_SMS_SENT_ROUTING_KEY;
         }
         throw new IllegalArgumentException("No routing key for event type " + eventType);
     }

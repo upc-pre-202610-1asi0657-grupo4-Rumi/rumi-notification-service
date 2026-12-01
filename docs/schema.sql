@@ -131,3 +131,23 @@ CREATE TABLE latest_reported_earthquake (
     occurred_at timestamp    NOT NULL,
     reported_at timestamp    NOT NULL
 );
+
+-- Platform SMS with closed templates (T10e): the preview a PLATFORM_ADMIN asks for and, once confirmed with a reason,
+-- its send. The text is canonical (written by the service, one GSM-7 segment). No phone is stored: the numbers are
+-- read from alert_recipients when sending. sent_recipients feeds the cap of platform SMS per hour.
+CREATE TABLE platform_sms_campaigns (
+    id                 uuid          PRIMARY KEY,
+    template           varchar(30)   NOT NULL CHECK (template IN ('LATEST_EARTHQUAKE', 'DRILL_SCHEDULED', 'CHANNEL_TEST')),
+    text               varchar(160)  NOT NULL,
+    created_by         uuid          NOT NULL,
+    created_at         timestamp     NOT NULL,
+    expires_at         timestamp     NOT NULL,
+    preview_recipients integer       NOT NULL CHECK (preview_recipients >= 0),
+    estimated_cost_usd numeric(10,2) NOT NULL,
+    status             varchar(10)   NOT NULL CHECK (status IN ('PREVIEWED', 'SENT')),
+    reason             varchar(500),
+    sent_at            timestamp,
+    sent_recipients    integer       NOT NULL DEFAULT 0,
+    CHECK ((status = 'SENT') = (sent_at IS NOT NULL AND reason IS NOT NULL))
+);
+CREATE INDEX platform_sms_campaigns_sent_at_idx ON platform_sms_campaigns (sent_at) WHERE status = 'SENT';
